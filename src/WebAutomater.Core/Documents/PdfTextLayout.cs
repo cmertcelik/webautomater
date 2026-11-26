@@ -135,10 +135,10 @@ public sealed class PdfTextLayout
         var bestScore = double.MaxValue;
         foreach (var line in _lines)
         {
-            // Satırın dik yönündeki uzaklık çok daha önemli: aynı yükseklikteki uzak bir satır,
-            // üstteki yakın bir satırdan önce gelmesin.
+            // Satırın dik yönündeki uzaklık belirleyici: satırlar okuma sırasıyla dizildiği için sayfanın üstündeki
+            // nokta, yatayda daha yakın olsa da alttaki bir satıra değil en üstteki satıra gitsin.
             var (along, across) = Distances(line, x, y);
-            var score = across * 4 + along;
+            var score = across * 50 + along;
             if (score < bestScore)
             {
                 bestScore = score;

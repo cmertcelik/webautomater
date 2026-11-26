@@ -42,6 +42,7 @@ public partial class DocumentsView : UserControl
         ZoomIn.Click += (_, _) => Pages.ZoomBy(ZoomStep);
         ZoomOut.Click += (_, _) => Pages.ZoomBy(1 / ZoomStep);
         PageBox.KeyDown += OnPageBoxKeyDown;
+        CopyText.Click += async (_, _) => await CopyDocumentTextAsync();
 
         Identifiers.KeyDown += OnIdentifiersKeyDown;
         Identifiers.DoubleTapped += OnIdentifierDoubleTapped;
@@ -82,6 +83,65 @@ public partial class DocumentsView : UserControl
             }
         };
         ResetFieldsConfirm.Click += (_, _) => ResetFieldsButton.Flyout?.Hide();
+
+        CollapseExcel.Click += (_, _) => SetExcelPanelOpen(false);
+        ExpandExcel.Click += (_, _) => SetExcelPanelOpen(true);
+        ExcelStrip.Tapped += (_, _) => SetExcelPanelOpen(true);
+        ExcelSplitter.DragStarted += OnExcelSplitterDragStarted;
+        ExcelSplitter.DragCompleted += OnExcelSplitterDragCompleted;
+    }
+
+    // ---------- Excel paneli: aç/kapat, genişlik ----------
+
+    private const double ExcelMinWidth = 220;
+    private const double ExcelMaxWidth = 720;
+
+    private void SetExcelPanelOpen(bool open)
+    {
+        if (ViewModel is { } vm)
+            vm.IsExcelPanelOpen = open;
+        ApplyExcelPanel();
+    }
+
+    private void ApplyExcelPanel()
+    {
+        if (RootGrid is null)
+            return;
+        var open = ViewModel?.IsExcelPanelOpen ?? true;
+        var width = ViewModel?.ExcelPanelWidth ?? DocumentsViewModel.DefaultExcelPanelWidth;
+        var column = RootGrid.ColumnDefinitions[2];
+        if (open)
+        {
+            column.MinWidth = ExcelMinWidth;
+            column.MaxWidth = ExcelMaxWidth;
+            column.Width = new GridLength(Math.Clamp(width, ExcelMinWidth, ExcelMaxWidth));
+        }
+        else
+        {
+            column.MinWidth = 0;
+            column.Width = GridLength.Auto;
+        }
+
+        RootGrid.ColumnDefinitions[1].Width = new GridLength(open ? 5 : 0);
+        ExcelPanel.IsVisible = open;
+        ExcelSplitter.IsVisible = open;
+        ExcelStrip.IsVisible = !open;
+    }
+
+    private void OnExcelSplitterDragStarted(object? sender, VectorEventArgs e)
+    {
+        // Excel paneli büyürken soldaki paneller ezilmesin: PDF alanı en dar haline inince ayraç durur.
+        var work = WorkGrid.ColumnDefinitions;
+        RootGrid.ColumnDefinitions[0].MinWidth =
+            work[0].ActualWidth + work[1].ActualWidth + work[2].MinWidth + work[3].ActualWidth + work[4].ActualWidth;
+    }
+
+    private void OnExcelSplitterDragCompleted(object? sender, VectorEventArgs e)
+    {
+        // Pencere daraltıldığında eski davranış sürsün: sınır yalnızca sürükleme sırasında geçerli.
+        RootGrid.ColumnDefinitions[0].MinWidth = 0;
+        if (ViewModel is { } vm && RootGrid.ColumnDefinitions[2].ActualWidth > 0)
+            vm.ExcelPanelWidth = Math.Round(RootGrid.ColumnDefinitions[2].ActualWidth);
     }
 
     protected override void OnDataContextChanged(EventArgs e)
@@ -90,6 +150,7 @@ public partial class DocumentsView : UserControl
         if (_highlightSource is not null)
             _highlightSource.HighlightsChanged -= Pages.InvalidateVisual;
         _highlightSource = ViewModel;
+        ApplyExcelPanel();
         if (_highlightSource is not null)
         {
             _highlightSource.HighlightsChanged += Pages.InvalidateVisual;
@@ -120,6 +181,27 @@ public partial class DocumentsView : UserControl
     }
 
     private DocumentsViewModel? ViewModel => DataContext as DocumentsViewModel;
+
+    private async Task CopyDocumentTextAsync()
+    {
+        try
+        {
+            CopyText.IsEnabled = false;
+            var count = await Pages.CopyTextAsync();
+            CopyText.Content = count > 0 ? "Kopyalandı ✓" : "Yazı yok";
+        }
+        catch (Exception ex)
+        {
+            AppErrors.Report("Belge Tarama", "Metin kopyalanamadı.", ex);
+            CopyText.Content = "Kopyalanamadı";
+        }
+        finally
+        {
+            CopyText.IsEnabled = true;
+        }
+
+        DispatcherTimer.RunOnce(() => CopyText.Content = "Metni kopyala", TimeSpan.FromSeconds(1.5));
+    }
 
     private void OnPageBoxKeyDown(object? sender, KeyEventArgs e)
     {

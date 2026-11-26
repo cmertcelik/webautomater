@@ -833,6 +833,38 @@ public sealed class PdfPagesView : Control
         return string.Join('\n', parts).Replace("\n", Environment.NewLine);
     }
 
+    /// <summary>
+    /// "Metni kopyala" düğmesi: seçim varsa seçili yazı, yoksa belgenin tüm sayfaları panoya kopyalanır.
+    /// Metin okuma sırasıyla ve sayfadaki girinti/boşluklar korunarak çıkar. Kopyalanan karakter sayısını döner.
+    /// </summary>
+    public async Task<int> CopyTextAsync()
+    {
+        string text;
+        if (HasSelection)
+            text = GetSelectedText();
+        else if (Document is { } document)
+            text = await Task.Run(() => GetDocumentText(document));
+        else
+            return 0;
+
+        if (text.Length > 0 && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+            await clipboard.SetTextAsync(text);
+        return text.Length;
+    }
+
+    private static string GetDocumentText(PdfDocument document)
+    {
+        var pages = new List<string>(document.PageCount);
+        for (var i = 0; i < document.PageCount; i++)
+        {
+            var layout = document.GetTextLayout(i);
+            pages.Add(string.Join('\n', layout.GetText(0, layout.Count).Split('\n').Select(l => l.TrimEnd())).Trim('\n'));
+        }
+
+        // Sayfalar arasında iki boş satır.
+        return string.Join("\n\n\n", pages.Where(p => p.Length > 0)).Replace("\n", Environment.NewLine);
+    }
+
     private async Task CopySelectionAsync()
     {
         var text = GetSelectedText();

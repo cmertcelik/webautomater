@@ -144,3 +144,101 @@ public class PdfTextSelectionTests : IDisposable
         Assert.Equal("a-b", layout.GetText(3, 0));
     }
 }
+
+/// <summary>Yazıların PDF'teki çizim sırası karışık olsa da seçim ve kopyalama ekrandaki okuma sırasıyla.</summary>
+public class PdfReadingOrderTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("wa-order").FullName;
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    private PdfDocument Open(int rotate, string stream)
+    {
+        var path = Path.Combine(_dir, $"p{Guid.NewGuid():N}.pdf");
+        File.WriteAllBytes(path, TestPdf.FromStreams(rotate, stream));
+        return PdfDocument.Open(path);
+    }
+
+    private static string Text(string s) => $"BT /F1 12 Tf {s} ET";
+
+    // Dilekçe: gövde önce, sonra sağ üstteki tarih, en sonda ortadaki başlık ve soldaki konu çiziliyor.
+    private const string Petition =
+        "BT /F1 12 Tf 1 0 0 1 72 600 Tm (Ilgi dilekce ile talebimi arz ederim.) Tj ET " +
+        "BT /F1 12 Tf 1 0 0 1 72 585 Tm (Geregini saygilarimla rica ederim.) Tj ET " +
+        "BT /F1 12 Tf 1 0 0 1 430 760 Tm (Tarih: 01.02.2026) Tj ET " +
+        "BT /F1 12 Tf 1 0 0 1 220 720 Tm (ANKARA VALILIGINE) Tj ET " +
+        "BT /F1 12 Tf 1 0 0 1 72 680 Tm (Konu: Bilgi edinme) Tj ET " +
+        "BT /F1 12 Tf 1 0 0 1 400 500 Tm (Ali Veli) Tj ET";
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(90)]
+    [InlineData(180)]
+    [InlineData(270)]
+    public void Text_is_in_reading_order_for_any_rotation(int rotate)
+    {
+        using var doc = Open(rotate, Petition);
+        var layout = doc.GetTextLayout(0);
+        var lines = layout.GetText(0, layout.Count).Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+        Assert.Equal(
+            ["Tarih: 01.02.2026", "ANKARA VALILIGINE", "Konu: Bilgi edinme", "Ilgi dilekce ile talebimi arz ederim.",
+                "Geregini saygilarimla rica ederim.", "Ali Veli"],
+            lines);
+    }
+
+    [Fact]
+    public void Indentation_and_paragraph_gaps_are_kept()
+    {
+        using var doc = Open(0, Petition);
+        var layout = doc.GetTextLayout(0);
+        var lines = layout.GetText(0, layout.Count).Split('\n');
+
+        int Indent(string text) => lines.Single(l => l.Contains(text)).TakeWhile(c => c == ' ').Count();
+        Assert.Equal(0, Indent("Konu"));
+        Assert.True(Indent("Tarih") > Indent("ANKARA"), "Tarih başlıktan daha sağda olmalı");
+        Assert.True(Indent("ANKARA") > 10);
+        // Başlık ile konu arasında boş satır var; gövdenin iki satırı arasında yok.
+        var konu = Array.FindIndex(lines, l => l.Contains("Konu"));
+        Assert.Equal("", lines[konu - 1].Trim());
+        var body = Array.FindIndex(lines, l => l.Contains("Ilgi"));
+        Assert.Contains("Geregini", lines[body + 1]);
+    }
+
+    [Fact]
+    public void Right_part_drawn_before_left_part_on_the_same_line_is_reordered()
+    {
+        // Aynı satır: önce sağdaki tarih, sonra soldaki sayı çiziliyor (tek metin nesnesi, satır sonu yok).
+        using var doc = Open(0, Text("1 0 0 1 400 700 Tm (01.02.2026) Tj 1 0 0 1 72 700 Tm (Sayi: 12345) Tj"));
+        var layout = doc.GetTextLayout(0);
+        var text = layout.GetText(0, layout.Count).Trim();
+        Assert.StartsWith("Sayi: 12345", text);
+        Assert.EndsWith("01.02.2026", text);
+        Assert.Matches("12345 {5,}01", text);
+    }
+
+    [Fact]
+    public void Dragging_from_top_to_bottom_selects_in_reading_order()
+    {
+        using var doc = Open(0, Petition);
+        var layout = doc.GetTextLayout(0);
+        var (w, h) = doc.GetPageSize(0);
+        // Sayfanın en üstünden "Konu" satırının sonuna kadar: gövde (dosyada önce çizilen) seçime girmez.
+        var konuY = h - 680 - 4;
+        var text = layout.GetText(layout.CaretAt(0, 0), layout.CaretAt(w, konuY));
+        Assert.Contains("Tarih", text);
+        Assert.Contains("ANKARA", text);
+        Assert.EndsWith("Konu: Bilgi edinme", text);
+        Assert.DoesNotContain("Ilgi", text);
+    }
+
+    [Fact]
+    public void Every_character_with_a_box_is_kept_once()
+    {
+        string[] chars = ["b", "\r", "\n", "a", " ", "c"];
+        PdfRect?[] boxes = [new PdfRect(100, 100, 106, 112), null, null, new PdfRect(10, 100, 16, 112), null, new PdfRect(10, 130, 16, 142)];
+        var (outChars, outBoxes) = PdfReadingOrder.Arrange(chars, boxes);
+        Assert.Equal(3, outBoxes.Count(b => b is not null));
+        var text = string.Concat(outChars);
+        Assert.Matches("^a +b\n+c$", text);
+    }
+}

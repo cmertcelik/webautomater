@@ -314,7 +314,11 @@ internal static class TestPdf
 {
     public static byte[] Create(params string[] pages) => Create(0, pages);
 
-    public static byte[] Create(int rotate, params string[] pages)
+    public static byte[] Create(int rotate, params string[] pages) =>
+        FromStreams(rotate, [.. pages.Select(p => $"BT /F1 30 Tf 40 700 Td ({p}) Tj ET")]);
+
+    /// <summary>Her sayfanın içerik akışı elle verilir (F1: Helvetica); yazıların çizim sırası ve yeri denenebilir.</summary>
+    public static byte[] FromStreams(int rotate, params string[] pages)
     {
         var objects = new List<string>
         {
@@ -324,7 +328,7 @@ internal static class TestPdf
         };
         for (var i = 0; i < pages.Length; i++)
         {
-            var stream = $"BT /F1 30 Tf 40 700 Td ({pages[i]}) Tj ET";
+            var stream = pages[i];
             objects.Add($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Rotate {rotate} /Resources << /Font << /F1 3 0 R >> >> /Contents {5 + i * 2} 0 R >>");
             objects.Add($"<< /Length {stream.Length} >>\nstream\n{stream}\nendstream");
         }

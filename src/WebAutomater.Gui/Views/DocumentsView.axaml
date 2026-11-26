@@ -146,7 +146,20 @@
     </DataTemplate>
   </UserControl.DataTemplates>
 
-  <Grid ColumnDefinitions="270,5,*,5,240,5,290">
+  <!--
+    Sütun düzeni: Excel paneli dış ızgarada, geri kalan üç panel iç ızgarada. GridSplitter yalnızca iki komşu
+    sütunu değiştirir; ikisi de sabit genişlikteyse yalnızca soldakini büyütür. Hepsi tek ızgaradayken Excel
+    ayracı numaralar panelini büyütüyor, PDF alanı daralıyordu. Şimdi her ayracın bir yanında esnek (*) sütun var.
+  -->
+  <Grid Name="RootGrid" ColumnDefinitions="*,5,290">
+  <Grid Name="WorkGrid">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="270" MinWidth="180" />
+      <ColumnDefinition Width="5" />
+      <ColumnDefinition Width="*" MinWidth="240" />
+      <ColumnDefinition Width="5" />
+      <ColumnDefinition Width="240" MinWidth="180" />
+    </Grid.ColumnDefinitions>
 
     <!-- 1. Dosya ağacı -->
     <Border Classes="panel">
@@ -281,7 +294,7 @@
 
     <!-- 2. PDF görüntüleyici -->
     <DockPanel Grid.Column="2">
-      <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto,Auto,Auto" Margin="4,6" IsEnabled="{Binding HasDocument}">
+      <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto,Auto,Auto,Auto" Margin="4,6" IsEnabled="{Binding HasDocument}">
         <Button Name="PrevPage" Classes="small" Content="‹" ToolTip.Tip="Önceki sayfa" />
         <TextBox Name="PageBox" Grid.Column="1" Width="56" Margin="4,0" MinHeight="26" Padding="4,2"
                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTip.Tip="Sayfa numarası yazıp Enter'a basın" />
@@ -293,6 +306,8 @@
         <ToggleButton Grid.Column="8" Margin="6,0,0,0" Padding="8,3" Content="Sığdır" IsChecked="{Binding FitWidth}" ToolTip.Tip="Sayfayı alan genişliğine sığdır" />
         <ToggleButton Grid.Column="9" Margin="6,0,0,0" Padding="8,3" Content="Vurgula" IsChecked="{Binding ShowHighlights}"
                       ToolTip.Tip="Bulunan numaraları sayfada renklendir (yalnızca ekranda, PDF dosyası değişmez). Sarı: doğrulanmış, turuncu: doğrulanmamış." />
+        <Button Name="CopyText" Grid.Column="10" Margin="6,0,0,0" Padding="8,3" Content="Metni kopyala"
+                ToolTip.Tip="Yazıyı sayfadaki sırasıyla panoya kopyalar: tarih, konu, başlık gibi dağınık yerleşmiş parçalar yukarıdan aşağıya, soldan sağa dizilir; girinti ve paragraf aralıkları korunur. Seçim varsa yalnızca seçili yazı, yoksa belgenin tamamı kopyalanır. Taranmış (resim) sayfalarda yazı yoktur." />
       </Grid>
       <Panel Background="#6B7075">
         <ScrollViewer Name="PdfScroll" Focusable="True" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Visible"
@@ -391,10 +406,24 @@
       </DockPanel>
     </Border>
 
-    <GridSplitter Grid.Column="5" Background="Transparent" ResizeDirection="Columns" />
+  </Grid>
 
-    <!-- 4. Excel'e kaydet -->
-    <Border Grid.Column="6" Classes="panel">
+    <GridSplitter Name="ExcelSplitter" Grid.Column="1" Background="Transparent" ResizeDirection="Columns" />
+
+    <!-- 4. Excel'e kaydet: kapatılınca yerinde ince bir şerit kalır. -->
+    <Border Name="ExcelStrip" Grid.Column="2" Classes="panel" Padding="2,10" IsVisible="False" Cursor="Hand"
+            ToolTip.Tip="Excel panelini aç">
+      <StackPanel Spacing="10">
+        <Button Name="ExpandExcel" Classes="icon" Content="«" HorizontalAlignment="Center" ToolTip.Tip="Excel panelini aç" />
+        <LayoutTransformControl HorizontalAlignment="Center">
+          <LayoutTransformControl.LayoutTransform>
+            <RotateTransform Angle="90" />
+          </LayoutTransformControl.LayoutTransform>
+          <TextBlock Text="Excel'e Kaydet" Classes="title" />
+        </LayoutTransformControl>
+      </StackPanel>
+    </Border>
+    <Border Name="ExcelPanel" Grid.Column="2" Classes="panel">
       <DockPanel>
         <StackPanel DockPanel.Dock="Bottom" Spacing="6" Margin="0,10,0,0">
           <Button Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
@@ -404,7 +433,10 @@
         </StackPanel>
         <ScrollViewer>
           <StackPanel Margin="0,0,10,0">
-            <TextBlock Text="Excel'e Kaydet" Classes="title" />
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="Excel'e Kaydet" Classes="title" VerticalAlignment="Center" />
+              <Button Name="CollapseExcel" Grid.Column="1" Classes="icon" Content="»" ToolTip.Tip="Excel panelini kapat (PDF'e yer açar)" />
+            </Grid>
 
             <TextBlock Text="Excel dosyası" Classes="label" />
             <TextBlock Text="{Binding ExcelFileName}" Classes="hint" ToolTip.Tip="{Binding ExcelPath}" Margin="0,0,0,4" />

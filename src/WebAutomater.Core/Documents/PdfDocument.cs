@@ -244,8 +244,8 @@ public sealed class PdfDocument : IDisposable
     }
 
     /// <summary>
-    /// Sayfanın fareyle seçilebilir metin katmanı: her karakter ve ekrandaki kutusu.
-    /// Taranmış (yalnızca resim olan) sayfalarda boş döner.
+    /// Sayfanın fareyle seçilebilir metin katmanı: her karakter ve ekrandaki kutusu, ekrandaki okuma sırasıyla
+    /// (bkz. <see cref="PdfReadingOrder"/>). Taranmış (yalnızca resim olan) sayfalarda boş döner.
     /// </summary>
     public PdfTextLayout GetTextLayout(int index)
     {
@@ -297,7 +297,9 @@ public sealed class PdfDocument : IDisposable
                         boxes[i] = GetCharBox(page, text, i, width, height);
                     }
 
-                    return new PdfTextLayout(chars, boxes);
+                    // PDFium karakterleri dosyadaki çizim sırasıyla verir; seçim ve kopyalama ekrandaki okuma sırasıyla olsun.
+                    var (ordered, orderedBoxes) = PdfReadingOrder.Arrange(chars, boxes);
+                    return new PdfTextLayout(ordered, orderedBoxes);
                 }
                 finally
                 {

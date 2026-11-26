@@ -170,6 +170,8 @@ public sealed partial class DocumentsViewModel : ObservableObject
         _caseMinDigits = Math.Clamp(settings.CaseMinDigits, 1, 20);
         _caseMaxDigits = Math.Clamp(settings.CaseMaxDigits, _caseMinDigits, 20);
         _singleFileFolders = settings.SingleFileFolders;
+        _isExcelPanelOpen = settings.ExcelPanelOpen;
+        _excelPanelWidth = settings.ExcelPanelWidth is > 100 and < 2000 ? settings.ExcelPanelWidth : DefaultExcelPanelWidth;
         foreach (var tag in settings.Tags ?? [])
             AttachTag(new GroupTagViewModel(tag));
         ValidateTags();
@@ -201,6 +203,22 @@ public sealed partial class DocumentsViewModel : ObservableObject
     public string WindowTitle => Document is null
         ? "WebAutomater — Belge Tarama"
         : $"WebAutomater — {Path.GetFileName(Document.Path)}";
+
+    // ---------- Panel düzeni ----------
+
+    public const double DefaultExcelPanelWidth = 290;
+
+    /// <summary>Excel paneli açık mı? Kapalıyken PDF'e yer açılır; ayar hatırlanır.</summary>
+    [ObservableProperty]
+    private bool _isExcelPanelOpen = true;
+
+    /// <summary>Excel panelinin kullanıcının ayarladığı genişliği.</summary>
+    [ObservableProperty]
+    private double _excelPanelWidth = DefaultExcelPanelWidth;
+
+    partial void OnIsExcelPanelOpenChanged(bool value) => SaveSettings();
+
+    partial void OnExcelPanelWidthChanged(double value) => SaveSettings();
 
     // ---------- Dosya ağacı ----------
 
@@ -1524,7 +1542,9 @@ public sealed partial class DocumentsViewModel : ObservableObject
         string? LoginTokenRequest = null,
         string? LoginSessionRequest = null,
         string? LoginTokenField = null,
-        bool LoginAutoRefresh = true);
+        bool LoginAutoRefresh = true,
+        bool ExcelPanelOpen = true,
+        double ExcelPanelWidth = DefaultExcelPanelWidth);
 
     private static string SettingsPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WebAutomater", "belge-tarama.json");
@@ -1561,7 +1581,7 @@ public sealed partial class DocumentsViewModel : ObservableObject
                 SecretStore.Protect(NullIfEmpty(CustomerQuery?.RequestText)), SecretStore.Protect(NullIfEmpty(IntelQuery?.RequestText)),
                 CustomerQuery?.ResultField ?? "value", IntelQuery?.ResultField ?? "value",
                 SecretStore.Protect(NullIfEmpty(Session?.TokenRequestText)), SecretStore.Protect(NullIfEmpty(Session?.SessionRequestText)),
-                NullIfEmpty(Session?.TokenField), Session?.AutoRefresh ?? true);
+                NullIfEmpty(Session?.TokenField), Session?.AutoRefresh ?? true, IsExcelPanelOpen, ExcelPanelWidth);
             File.WriteAllText(SettingsPath, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
         }
         catch (Exception ex)
