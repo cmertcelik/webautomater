@@ -254,6 +254,23 @@ public sealed class PdfDocument : IDisposable
     }
 
     /// <summary>
+    /// Belgenin tüm yazısı okuma sırasıyla (<see cref="GetTextLayout"/>): satır sonlarındaki boşluklar atılır,
+    /// sayfalar arasında iki boş satır bırakılır. Taranmış sayfalar atlanır; hiç yazı yoksa boş döner.
+    /// </summary>
+    public string GetReadingText(CancellationToken token = default)
+    {
+        var pages = new List<string>(PageCount);
+        for (var i = 0; i < PageCount; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var layout = GetTextLayout(i);
+            pages.Add(string.Join('\n', layout.GetText(0, layout.Count).Split('\n').Select(l => l.TrimEnd())).Trim('\n'));
+        }
+
+        return string.Join("\n\n\n", pages.Where(p => p.Length > 0));
+    }
+
+    /// <summary>
     /// Arayüz iş parçacığı için: PDF başka bir işte (arka plan taraması) meşgulse en fazla <paramref name="wait"/> bekler,
     /// alamazsa false döner. Böylece uzun bir tarama sırasında fare hareketi arayüzü dondurmaz.
     /// </summary>

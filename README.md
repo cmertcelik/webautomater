@@ -20,6 +20,7 @@ src/
     Models/            Scenario, Step
     Text/              Adımları Türkçe okunabilir metne çeviren StepDescriber
     Documents/         PDF (PDFium), numara bulma, Excel'e satır ekleme
+    Analysis/          Ana doküman metnini dil modeli API'sine gönderme, cevabı okuma ve saklama
   WebAutomater.Cli/    Terminal uygulaması: wa
   WebAutomater.Gui/    Avalonia masaüstü uygulaması: WebAutomater
 tests/
@@ -60,7 +61,7 @@ dotnet run --project src/WebAutomater.Gui
 
 ## Belge Tarama sekmesi
 
-Soldan sağa dört panel vardır; aralarındaki çizgiler sürüklenerek genişlikler değiştirilebilir.
+Soldan sağa dört panel (açıldığında PDF'in yanında bir de Analiz paneli) vardır; aralarındaki çizgiler sürüklenerek genişlikler değiştirilebilir.
 
 1. **Dosyalar:** **Klasör seç...** ile klasörü seçin. Alt klasörler ok ya da çift tıklamayla açılır (klavyede sağ/sol ok, Enter). Seçilen klasör sonraki açılışta hatırlanır.
    - **Yeni klasör:** Seçili klasörün içinde (dosya seçiliyse onun klasöründe, hiçbir şey seçili değilse ana klasörde) yeni klasör oluşturur.
@@ -71,10 +72,21 @@ Soldan sağa dört panel vardır; aralarındaki çizgiler sürüklenerek genişl
      2. **Etiket arama:** Yalnızca gruplanan dosyaların içinde etiket kelimeleri aranır. Bulunan etiket klasör adının sonuna eklenir: `34765` → `34765-vesayet`. Birden çok etiket bulunursa sırayla eklenir (`34765-vesayet-iflas`); etiket için ayrıca klasör açılmaz. Etiketi zaten yazılmış klasörlerde yalnızca yeni gelen dosyalar taranır. Etiketsiz klasörler yeniden taranır, böylece sonradan eklenen etiketler de bulunur. Bir grupta tüm etiketler bulununca o grubun kalan dosyalarına bakılmaz.
      - Aynı adlı dosyanın üzerine yazılmaz, adına sayı eklenir. Aynı numaralı birden çok klasör varsa etiketli olanda birleştirilir.
      - Okunamayan, bozuk, metin katmanı olmayan ya da 300 MB'tan büyük PDF'ler gruplamayı durdurmaz: yalnızca adlarındaki numaraya göre gruplanır ve önizlemede listelenir. Bir PDF'te en fazla 100 sayfaya bakılır. 60 saniyede okunamayan dosya atlanır.
+   - **Otomatik analiz et:** Seçili klasördeki (klasör seçili değilse ana klasördeki) grupların ana dokümanlarını bir dil modeli API'sine gönderir ve dönen JSON cevabını **Analiz** panelinde gösterir.
+     1. Klasörde henüz gruplanmamış dosya varsa önce **Otomatik grupla** çalışır (önizleme onayıyla). Önizlemede iptal edilirse analiz başlamaz. Seçili klasör zaten bir grup klasörüyse (`34765-vesayet`) yalnızca o analiz edilir.
+     2. Her grup klasöründe adında **ana döküman** geçen PDF'lerin metni (görüntüleyicideki okuma sırasıyla) çıkarılır ve gruplar sırayla, tek tek API'ye gönderilir. Büyük/küçük harf, Türkçe karakter, boşluk ve alt çizgi farkı gözetilmez (`34765 ANA_DOKUMAN.pdf` de bulunur). Bir grupta birden çok ana doküman varsa metinler dosya adlarıyla birleştirilip tek istekte gider. Ana dokümanı olmayan gruplar atlanır ve durum satırında sayılır.
+     3. Daha önce başarıyla analiz edilmiş ve ana dokümanları değişmemiş gruplar yeniden gönderilmez. Analiz sürerken düğme **Durdur** olur; tamamlanan grupların cevapları saklanır.
+     - Cevaplar `analiz-sonuclari.json` dosyasında (günlük klasörünün yanındaki ayar klasöründe) saklanır, uygulama kapanınca da kalır. Klasör taşınır ya da gruplamada etiket eklenip yeniden adlandırılırsa cevap da klasörle birlikte gider. Günlüğe belge metni ya da cevap içeriği yazılmaz.
+   - **Analiz ⚙ (API ayarları):** Ayrı bir pencerede adres (endpoint), yöntem (POST/PUT/PATCH/GET), başlıklar (her satıra bir `Ad: değer`), gövde şablonu ve sonuç alanı ayarlanır. Gövdede şu yer tutucular doldurulur: `{text}` PDF metni, `{group}` klasör adı, `{number}` dosya numarası, `{files}` PDF adları. Gövde JSON ise metin tırnak, satır sonu ve ters bölü kaçırılarak konur; yer tutucuyu tırnak içine yazın: `"content": "{text}"`.
+     - **Sonuç alanı:** Yanıtın panelde gösterilecek alanı; `content` gibi bir ad ya da `choices.0.message.content` gibi noktalı yol (sayılar dizi sırası). Alan metin bloklarından oluşan bir diziyse (Claude'un `content` alanı) metin blokları birleştirilir. Boşsa yanıtın tamamı görünür.
+     - **Claude örneği** düğmesi Claude Messages API için adresi, başlıkları, örnek gövdeyi ve sonuç alanını doldurur; `x-api-key` satırına kendi anahtarınızı yazmanız yeter. **Dene** kısa bir örnek metinle isteği gönderip sonuç alanının okunduğunu gösterir.
+     - Zaman aşımı (varsayılan 300 sn) ve gönderilecek en fazla karakter (0: sınırsız; aşılırsa kısaltılır ve cevapta uyarı görünür) ayarlanabilir. 429 ve geçici sunucu hatalarında istek iki kez daha denenir.
+     - Başlıklar (API anahtarı) Windows'ta hesabınıza özel şifreli saklanır (DPAPI); diğer sistemlerde düz metindir.
 2. **PDF görüntüleyici:** PDF'e tıklayınca açılır. Ctrl + tekerlek yakınlaştırır; **Sığdır** sayfayı alan genişliğine oturtur. PageUp/PageDown/Home/End çalışır.
    - **Yazı seçip kopyalama:** Fareyle sürükleyerek yazıyı seçin (sayfalar arasında da; fare alanın dışına çıkınca sayfa kendiliğinden kayar). Çift tıklama kelimeyi, üç kez tıklama satırı seçer; Shift + tıklama seçimi uzatır. **Ctrl+C** kopyalar, **Ctrl+A** tüm belgeyi seçer, **Esc** seçimi kaldırır. Sağ tık menüsünde de **Kopyala** ve **Tümünü seç** var. Taranmış (görüntü) sayfalarda seçilecek yazı yoktur.
    - Seçim ve kopyalama sayfadaki **okuma sırasıyla** yapılır: PDF'te dosyaya karışık sırada konmuş parçalar (dilekçelerde tarih, konu, başlık, imza) yukarıdan aşağıya, soldan sağa dizilir. Girinti, aynı satırdaki parçalar arasındaki boşluk ve paragraf aralıkları boşluk/boş satır olarak korunur. Döndürülmüş yazılar (kenardaki dikey damga gibi) sayfa metninin sonuna eklenir.
    - **Metni kopyala:** Seçim varsa seçili yazıyı, yoksa belgenin tamamını bu düzenle panoya kopyalar; Word'e, Not Defteri'ne ya da başka bir yere yapıştırılabilir. Girintiler eş genişlikli yazı tipinde (Not Defteri, Consolas) sayfadakine en yakın görünür.
+   - **Analiz paneli:** Görüntüleyicideki **Analiz** düğmesi PDF'in yanındaki paneli açıp kapatır; otomatik analiz başlayınca da kendiliğinden açılır. Panel açılınca Excel paneli kapanır. Panelde seçili dosyanın grubuna ait cevap görünür; başka bir grubun dosyasına geçince cevap da o grubunkine geçer. Model JSON döndürürse (```json bloğu içinde de olsa) alanlar başlık ve değer olarak listelenir, iç içe alanlar girintili görünür; değilse metin olduğu gibi görünür. **Analiz et** yalnızca bu grubu yeniden gönderir, **Kopyala** cevabı panoya alır, **Ham yanıt** sunucunun yanıtının tamamını gösterir. Başarısız isteklerde sunucunun mesajı (`HTTP 401 ...`) kırmızıyla yazar. Panelin genişliği ve açık/kapalı durumu hatırlanır.
 3. **Bulunan Numaralar:** 11 haneli sayılar T.C. kimlik, 10 haneli sayılar vergi numarası olarak listelenir. Aynı numara tek satırda, geçtiği sayfalarla birlikte görünür; çift tıklama o sayfaya gider.
    - **✓** kontrol hanesi doğru, **?** hane sayısı uyuyor ama kontrol hanesi tutmuyor (telefon, belge numarası olabilir). **Yalnızca doğrulananlar** bunları gizler.
    - Bulunan numaralar sayfada renklendirilir: sarı doğrulanmış, turuncu doğrulanmamış. Bu yalnızca ekrandaki görünümdür, PDF dosyası değişmez. Görüntüleyicideki **Vurgula** düğmesi kapatıp açar.

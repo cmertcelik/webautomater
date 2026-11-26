@@ -89,6 +89,65 @@ public partial class DocumentsView : UserControl
         ExcelStrip.Tapped += (_, _) => SetExcelPanelOpen(true);
         ExcelSplitter.DragStarted += OnExcelSplitterDragStarted;
         ExcelSplitter.DragCompleted += OnExcelSplitterDragCompleted;
+        AnalysisSplitter.DragCompleted += (_, _) =>
+        {
+            if (ViewModel is { } vm && WorkGrid.ColumnDefinitions[4].ActualWidth > 0)
+                vm.AnalysisPanelWidth = Math.Round(WorkGrid.ColumnDefinitions[4].ActualWidth);
+        };
+    }
+
+    // ---------- Analiz paneli: PDF'in yanında; açılınca Excel paneli kapanır ----------
+
+    private const double AnalysisMinWidth = 240;
+
+    private AnalysisSettingsWindow? _analysisSettingsWindow;
+
+    private void ApplyAnalysisPanel()
+    {
+        if (WorkGrid is null)
+            return;
+        var open = ViewModel?.IsAnalysisPanelOpen ?? false;
+        var column = WorkGrid.ColumnDefinitions[4];
+        if (open)
+        {
+            column.MinWidth = AnalysisMinWidth;
+            column.Width = new GridLength(Math.Max(ViewModel?.AnalysisPanelWidth ?? DocumentsViewModel.DefaultAnalysisPanelWidth, AnalysisMinWidth));
+        }
+        else
+        {
+            column.MinWidth = 0;
+            column.Width = new GridLength(0);
+        }
+
+        WorkGrid.ColumnDefinitions[3].Width = new GridLength(open ? 5 : 0);
+        AnalysisPanel.IsVisible = open;
+        AnalysisSplitter.IsVisible = open;
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(DocumentsViewModel.IsAnalysisPanelOpen))
+            ApplyAnalysisPanel();
+        else if (e.PropertyName == nameof(DocumentsViewModel.IsExcelPanelOpen))
+            ApplyExcelPanel();
+    }
+
+    private void ShowAnalysisSettings()
+    {
+        if (ViewModel is not { } vm)
+            return;
+        if (_analysisSettingsWindow is { } open)
+        {
+            open.Activate();
+            return;
+        }
+
+        var window = _analysisSettingsWindow = new AnalysisSettingsWindow { DataContext = vm.AnalysisSettings };
+        window.Closed += (_, _) => _analysisSettingsWindow = null;
+        if (TopLevel.GetTopLevel(this) is Window owner)
+            window.Show(owner);
+        else
+            window.Show();
     }
 
     // ---------- Excel paneli: aç/kapat, genişlik ----------
@@ -132,8 +191,7 @@ public partial class DocumentsView : UserControl
     {
         // Excel paneli büyürken soldaki paneller ezilmesin: PDF alanı en dar haline inince ayraç durur.
         var work = WorkGrid.ColumnDefinitions;
-        RootGrid.ColumnDefinitions[0].MinWidth =
-            work[0].ActualWidth + work[1].ActualWidth + work[2].MinWidth + work[3].ActualWidth + work[4].ActualWidth;
+        RootGrid.ColumnDefinitions[0].MinWidth = work.Select((c, i) => i == 2 ? c.MinWidth : c.ActualWidth).Sum();
     }
 
     private void OnExcelSplitterDragCompleted(object? sender, VectorEventArgs e)
@@ -148,12 +206,19 @@ public partial class DocumentsView : UserControl
     {
         base.OnDataContextChanged(e);
         if (_highlightSource is not null)
+        {
             _highlightSource.HighlightsChanged -= Pages.InvalidateVisual;
+            _highlightSource.PropertyChanged -= OnViewModelPropertyChanged;
+        }
+
         _highlightSource = ViewModel;
         ApplyExcelPanel();
+        ApplyAnalysisPanel();
         if (_highlightSource is not null)
         {
             _highlightSource.HighlightsChanged += Pages.InvalidateVisual;
+            _highlightSource.PropertyChanged += OnViewModelPropertyChanged;
+            _highlightSource.ShowAnalysisSettings = ShowAnalysisSettings;
             _highlightSource.ConfirmGrouping = ConfirmGroupingAsync;
             _highlightSource.ShowQueryResults = ShowQueryResults;
         }

@@ -157,6 +157,8 @@
       <ColumnDefinition Width="270" MinWidth="180" />
       <ColumnDefinition Width="5" />
       <ColumnDefinition Width="*" MinWidth="240" />
+      <ColumnDefinition Width="0" />
+      <ColumnDefinition Width="0" />
       <ColumnDefinition Width="5" />
       <ColumnDefinition Width="240" MinWidth="180" />
     </Grid.ColumnDefinitions>
@@ -243,6 +245,12 @@
               </Button.Flyout>
             </Button>
           </Grid>
+          <Grid ColumnDefinitions="*,6,Auto">
+            <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="{Binding AutoAnalyzeText}"
+                    Command="{Binding AutoAnalyzeCommand}" ToolTip.Tip="{Binding AutoAnalyzeTip}" ToolTip.ShowOnDisabled="True" />
+            <Button Grid.Column="2" Classes="icon" Content="⚙" Command="{Binding OpenAnalysisSettingsCommand}"
+                    ToolTip.Tip="Analiz API'sinin ayarları: adres, başlıklar, gövde şablonu, sonuç alanı" />
+          </Grid>
           <TextBlock Text="{Binding GroupStatus}" Classes="hint" ToolTip.Tip="{Binding GroupStatusTip}"
                      IsVisible="{Binding GroupStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           <TextBlock Text="{Binding RootFolder}" Classes="hint" TextWrapping="NoWrap" TextTrimming="PathSegmentEllipsis"
@@ -294,20 +302,22 @@
 
     <!-- 2. PDF görüntüleyici -->
     <DockPanel Grid.Column="2">
-      <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto,Auto,Auto,Auto" Margin="4,6" IsEnabled="{Binding HasDocument}">
-        <Button Name="PrevPage" Classes="small" Content="‹" ToolTip.Tip="Önceki sayfa" />
-        <TextBox Name="PageBox" Grid.Column="1" Width="56" Margin="4,0" MinHeight="26" Padding="4,2"
+      <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto,Auto,Auto,Auto,Auto" Margin="4,6">
+        <Button Name="PrevPage" Classes="small" Content="‹" ToolTip.Tip="Önceki sayfa" IsEnabled="{Binding HasDocument}" />
+        <TextBox Name="PageBox" IsEnabled="{Binding HasDocument}" Grid.Column="1" Width="56" Margin="4,0" MinHeight="26" Padding="4,2"
                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTip.Tip="Sayfa numarası yazıp Enter'a basın" />
         <TextBlock Name="PageTotal" Grid.Column="2" VerticalAlignment="Center" Opacity="0.7" />
-        <Button Name="NextPage" Grid.Column="3" Classes="small" Margin="4,0,0,0" Content="›" ToolTip.Tip="Sonraki sayfa" />
-        <Button Name="ZoomOut" Grid.Column="5" Classes="small" Content="−" ToolTip.Tip="Uzaklaştır (Ctrl + tekerlek)" />
+        <Button Name="NextPage" IsEnabled="{Binding HasDocument}" Grid.Column="3" Classes="small" Margin="4,0,0,0" Content="›" ToolTip.Tip="Sonraki sayfa" />
+        <Button Name="ZoomOut" IsEnabled="{Binding HasDocument}" Grid.Column="5" Classes="small" Content="−" ToolTip.Tip="Uzaklaştır (Ctrl + tekerlek)" />
         <TextBlock Grid.Column="6" Text="{Binding ZoomText}" Width="50" TextAlignment="Center" VerticalAlignment="Center" />
-        <Button Name="ZoomIn" Grid.Column="7" Classes="small" Content="+" ToolTip.Tip="Yakınlaştır (Ctrl + tekerlek)" />
-        <ToggleButton Grid.Column="8" Margin="6,0,0,0" Padding="8,3" Content="Sığdır" IsChecked="{Binding FitWidth}" ToolTip.Tip="Sayfayı alan genişliğine sığdır" />
-        <ToggleButton Grid.Column="9" Margin="6,0,0,0" Padding="8,3" Content="Vurgula" IsChecked="{Binding ShowHighlights}"
+        <Button Name="ZoomIn" IsEnabled="{Binding HasDocument}" Grid.Column="7" Classes="small" Content="+" ToolTip.Tip="Yakınlaştır (Ctrl + tekerlek)" />
+        <ToggleButton Grid.Column="8" Margin="6,0,0,0" Padding="8,3" Content="Sığdır" IsChecked="{Binding FitWidth}" IsEnabled="{Binding HasDocument}" ToolTip.Tip="Sayfayı alan genişliğine sığdır" />
+        <ToggleButton Grid.Column="9" Margin="6,0,0,0" Padding="8,3" Content="Vurgula" IsChecked="{Binding ShowHighlights}" IsEnabled="{Binding HasDocument}"
                       ToolTip.Tip="Bulunan numaraları sayfada renklendir (yalnızca ekranda, PDF dosyası değişmez). Sarı: doğrulanmış, turuncu: doğrulanmamış." />
-        <Button Name="CopyText" Grid.Column="10" Margin="6,0,0,0" Padding="8,3" Content="Metni kopyala"
+        <Button Name="CopyText" IsEnabled="{Binding HasDocument}" Grid.Column="10" Margin="6,0,0,0" Padding="8,3" Content="Metni kopyala"
                 ToolTip.Tip="Yazıyı sayfadaki sırasıyla panoya kopyalar: tarih, konu, başlık gibi dağınık yerleşmiş parçalar yukarıdan aşağıya, soldan sağa dizilir; girinti ve paragraf aralıkları korunur. Seçim varsa yalnızca seçili yazı, yoksa belgenin tamamı kopyalanır. Taranmış (resim) sayfalarda yazı yoktur." />
+        <ToggleButton Grid.Column="11" Margin="6,0,0,0" Padding="8,3" Content="Analiz" IsChecked="{Binding IsAnalysisPanelOpen}"
+                      ToolTip.Tip="Analiz panelini aç/kapat: açık dosyanın grubuna ait API cevabı PDF'in yanında görünür (Excel paneli kapanır)." />
       </Grid>
       <Panel Background="#6B7075">
         <ScrollViewer Name="PdfScroll" Focusable="True" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Visible"
@@ -321,10 +331,54 @@
       </Panel>
     </DockPanel>
 
-    <GridSplitter Grid.Column="3" Background="Transparent" ResizeDirection="Columns" />
+    <GridSplitter Name="AnalysisSplitter" Grid.Column="3" Background="Transparent" ResizeDirection="Columns" IsVisible="False" />
+
+    <!-- 2b. Analiz: açık dosyanın grubuna ait API cevabı -->
+    <Border Name="AnalysisPanel" Grid.Column="4" Classes="panel" IsVisible="False">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,8">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="{Binding AnalysisTitle}" Classes="title" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                       ToolTip.Tip="{Binding AnalysisGroupFolder}" />
+            <Button Grid.Column="1" Classes="icon" Content="✕" Command="{Binding ToggleAnalysisPanelCommand}" ToolTip.Tip="Analiz panelini kapat" />
+          </Grid>
+          <TextBlock Text="{Binding AnalysisMeta}" Classes="hint" FontSize="11" IsVisible="{Binding HasAnalysis}" />
+          <Grid ColumnDefinitions="Auto,6,Auto,*,Auto">
+            <Button Content="Analiz et" Command="{Binding ReanalyzeCurrentCommand}" Padding="8,3"
+                    ToolTip.Tip="Yalnızca bu grubun ana dokümanlarını (dosyalar değişmemiş olsa da) yeniden API'ye gönderir" ToolTip.ShowOnDisabled="True" />
+            <Button Grid.Column="2" Content="Kopyala" Command="{Binding CopyAnalysisCommand}" Padding="8,3"
+                    ToolTip.Tip="Cevabı panoya kopyalar (ham yanıt açıksa yanıtın tamamını)" />
+            <CheckBox Grid.Column="4" Content="Ham yanıt" IsChecked="{Binding ShowAnalysisRaw}" IsEnabled="{Binding HasAnalysis}"
+                      ToolTip.Tip="Sunucunun döndürdüğü yanıtın tamamı (kontrol için)" />
+          </Grid>
+          <TextBlock Text="{Binding AnalysisWarningsText}" Classes="hint" Foreground="#EF6C00" Opacity="1" IsVisible="{Binding HasAnalysisWarnings}" />
+        </StackPanel>
+        <Panel>
+          <TextBlock Text="{Binding AnalysisMessage}" Classes="hint" Classes.bad="{Binding AnalysisMessageIsError}" VerticalAlignment="Top"
+                     IsVisible="{Binding HasAnalysisMessage}" />
+          <ScrollViewer IsVisible="{Binding !ShowAnalysisRaw}" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding AnalysisLines}" Margin="0,0,10,0">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:AnalysisLineViewModel">
+                  <StackPanel Margin="{Binding Indent}">
+                    <TextBlock Text="{Binding Key}" FontWeight="SemiBold" FontSize="12" Opacity="0.75" IsVisible="{Binding Key, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    <SelectableTextBlock Text="{Binding Value}" TextWrapping="Wrap" IsVisible="{Binding HasValue}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+          <TextBox Text="{Binding AnalysisRawBody, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" IsVisible="{Binding ShowAnalysisRaw}"
+                   FontFamily="Consolas,Menlo,DejaVu Sans Mono,monospace" FontSize="12"
+                   ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+        </Panel>
+      </DockPanel>
+    </Border>
+
+    <GridSplitter Grid.Column="5" Background="Transparent" ResizeDirection="Columns" />
 
     <!-- 3. Bulunan numaralar -->
-    <Border Grid.Column="4" Classes="panel">
+    <Border Grid.Column="6" Classes="panel">
       <DockPanel>
         <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,8">
           <Grid ColumnDefinitions="*,Auto">

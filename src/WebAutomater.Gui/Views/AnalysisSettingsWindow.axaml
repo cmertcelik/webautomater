@@ -1,0 +1,98 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:WebAutomater.Gui.ViewModels"
+        x:Class="WebAutomater.Gui.Views.AnalysisSettingsWindow"
+        x:DataType="vm:AnalysisSettingsViewModel"
+        Title="Otomatik analiz — API ayarları"
+        Width="820" Height="760" MinWidth="560" MinHeight="420"
+        WindowStartupLocation="CenterOwner">
+
+  <Window.Styles>
+    <Style Selector="TextBlock.hint">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Opacity" Value="0.65" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="TextBlock.label">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Margin" Value="0,10,0,3" />
+    </Style>
+    <Style Selector="TextBox.code">
+      <Setter Property="FontFamily" Value="Consolas,Menlo,DejaVu Sans Mono,monospace" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="TextBlock.ok">
+      <Setter Property="Foreground" Value="#43A047" />
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="TextBlock.bad">
+      <Setter Property="Foreground" Value="#E53935" />
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+  </Window.Styles>
+
+  <DockPanel Margin="14">
+    <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,Auto,8,Auto" Margin="0,10,0,0">
+      <TextBlock Classes="hint" VerticalAlignment="Center" Margin="0,0,12,0"
+                 Text="Değişiklikler kendiliğinden kaydedilir. Başlıklar (API anahtarı) Windows'ta hesabınıza özel şifreli saklanır." />
+      <Button Grid.Column="1" Content="Dene" Command="{Binding TestCommand}"
+              ToolTip.Tip="Kısa bir örnek metinle isteği gönderir ve sonuç alanının okunup okunmadığını gösterir" />
+      <Button Grid.Column="3" Name="CloseButton" Content="Kapat" />
+    </Grid>
+
+    <ScrollViewer>
+      <StackPanel Margin="0,0,14,0">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Classes="hint" VerticalAlignment="Center"
+                     Text="Otomatik analiz her grup klasöründeki ana doküman PDF'lerinin metnini bu API'ye gönderir ve dönen JSON'u analiz panelinde gösterir. Gövdede şu yer tutucular doldurulur: {text} PDF metni, {group} klasör adı (34765-vesayet), {number} dosya numarası, {files} PDF adları." />
+          <Button Grid.Column="1" Margin="10,0,0,0" Content="Claude örneği" Command="{Binding UseClaudeExampleCommand}"
+                  ToolTip.Tip="Claude Messages API için adres, başlık, gövde ve sonuç alanını doldurur. Sonra x-api-key satırına kendi anahtarınızı yazın." />
+        </Grid>
+
+        <TextBlock Text="Adres (endpoint)" Classes="label" />
+        <Grid ColumnDefinitions="110,8,*">
+          <ComboBox ItemsSource="{Binding Methods}" SelectedItem="{Binding Method}" HorizontalAlignment="Stretch" />
+          <TextBox Grid.Column="2" Text="{Binding Endpoint}" Classes="code" Watermark="https://api.ornek.com/v1/analiz" />
+        </Grid>
+
+        <TextBlock Text="Başlıklar (her satıra bir tane: Ad: değer)" Classes="label" />
+        <TextBox Text="{Binding Headers}" Classes="code" AcceptsReturn="True" TextWrapping="Wrap" Height="90"
+                 Watermark="Authorization: Bearer ...&#x0a;x-api-key: ..." />
+
+        <TextBlock Text="Gövde (body) şablonu" Classes="label" />
+        <TextBlock Classes="hint" Margin="0,0,0,4"
+                   Text="Gövde JSON ise PDF metni tırnak, satır sonu ve ters bölü kaçırılarak konur; yer tutucuyu tırnak içine yazın: &quot;content&quot;: &quot;{text}&quot;. Content-Type kendiliğinden application/json olur (başlıklarda değiştirebilirsiniz)." />
+        <TextBox Text="{Binding Body}" Classes="code" AcceptsReturn="True" AcceptsTab="True" TextWrapping="NoWrap" Height="240"
+                 ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                 Watermark="{}{&#x0a;  &quot;model&quot;: &quot;...&quot;,&#x0a;  &quot;input&quot;: &quot;{text}&quot;&#x0a;}" />
+
+        <TextBlock Text="Sonuç alanı" Classes="label" />
+        <TextBox Text="{Binding ResultField}" Classes="code" Watermark="ör. content ya da choices.0.message.content (boş: yanıtın tamamı)" />
+        <TextBlock Classes="hint" Margin="0,3,0,0"
+                   Text="Yanıtın yalnızca bu alanı panelde gösterilir; noktalı yol yazılabilir, sayılar dizi sırasıdır. Alan metin bloklarından oluşan bir diziyse (Claude'un content alanı) metinler birleştirilir. Model JSON döndürürse (```json bloğu içinde de olsa) alan alan listelenir." />
+
+        <TextBlock Text="Ana doküman adı" Classes="label" />
+        <TextBox Text="{Binding MainDocumentKeywords}" Watermark="ana döküman, ana doküman" />
+        <TextBlock Classes="hint" Margin="0,3,0,0"
+                   Text="Grup klasöründe adında bu kelimelerden biri geçen PDF'lerin metni gönderilir (virgülle ayırın). Büyük/küçük harf, Türkçe karakter, boşluk ve alt çizgi farkı gözetilmez: &quot;34765 ANA_DOKUMAN.pdf&quot; de bulunur. Birden çok ana doküman varsa metinleri dosya adlarıyla birleştirilip tek istekte gönderilir." />
+
+        <Grid ColumnDefinitions="Auto,8,140,24,Auto,8,160" Margin="0,12,0,0">
+          <TextBlock Text="Zaman aşımı (sn)" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="12" />
+          <NumericUpDown Grid.Column="2" Value="{Binding TimeoutSeconds}" Minimum="10" Maximum="3600" Increment="30" FormatString="0" />
+          <TextBlock Grid.Column="4" Text="En fazla karakter" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="12"
+                     ToolTip.Tip="Metin bundan uzunsa kısaltılır ve sonuçta uyarı görünür. 0: sınırsız." />
+          <NumericUpDown Grid.Column="6" Value="{Binding MaxTextChars}" Minimum="0" Maximum="10000000" Increment="10000" FormatString="0"
+                         ToolTip.Tip="0: sınırsız" />
+        </Grid>
+        <CheckBox Margin="0,8,0,0" Content="Sertifika hatalarını yok say (yalnızca kurum içi sunucular için)" IsChecked="{Binding AllowInsecure}" />
+
+        <TextBlock Text="{Binding Errors}" Classes="hint bad" Margin="0,12,0,0" IsVisible="{Binding HasErrors}" />
+        <TextBlock Text="{Binding Warnings}" Classes="hint" Foreground="#EF6C00" Opacity="1" Margin="0,6,0,0" IsVisible="{Binding HasWarnings}" />
+        <SelectableTextBlock Text="{Binding TestResult}" FontSize="12" TextWrapping="Wrap" Margin="0,10,0,0"
+                             FontFamily="Consolas,Menlo,DejaVu Sans Mono,monospace" IsVisible="{Binding HasTestResult}"
+                             Foreground="{Binding TestResultIsError, Converter={x:Static vm:AnalysisColors.ErrorOrOk}}" />
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

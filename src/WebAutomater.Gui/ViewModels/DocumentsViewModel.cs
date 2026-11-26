@@ -5,6 +5,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using WebAutomater.Core.Analysis;
 using WebAutomater.Core.Diagnostics;
 using WebAutomater.Core.Documents;
 
@@ -192,6 +193,31 @@ public sealed partial class DocumentsViewModel : ObservableObject
             };
         }
 
+        AnalysisSettings = new AnalysisSettingsViewModel(new AnalysisApiSettings
+        {
+            Endpoint = settings.AnalysisEndpoint ?? "",
+            Method = settings.AnalysisMethod ?? "POST",
+            Headers = SecretStore.Unprotect(settings.AnalysisHeaders) ?? "",
+            Body = settings.AnalysisBody ?? "",
+            ResultField = settings.AnalysisResultField ?? "",
+            MainDocumentKeywords = settings.AnalysisKeywords ?? AnalysisApiSettings.DefaultKeywords,
+            TimeoutSeconds = settings.AnalysisTimeoutSeconds,
+            MaxTextChars = settings.AnalysisMaxTextChars,
+            AllowInsecure = settings.AnalysisAllowInsecure,
+        });
+        AnalysisSettings.Changed += SaveSettings;
+        _isAnalysisPanelOpen = settings.AnalysisPanelOpen;
+        _analysisPanelWidth = settings.AnalysisPanelWidth is > 150 and < 2000 ? settings.AnalysisPanelWidth : DefaultAnalysisPanelWidth;
+        try
+        {
+            _analysisStore.Load();
+        }
+        catch (Exception ex)
+        {
+            // Bozuk sonuç dosyası açılışı engellemesin.
+            AppLog.Warning(LogArea, "Analiz sonuçları okunamadı.", ex);
+        }
+
         VisibleRows.CollectionChanged += (_, _) => UpdateQueryTargets();
         if (!string.IsNullOrEmpty(settings.RootFolder))
             // Dispatcher üzerinden: await sonrası devam da arayüz iş parçacığında olsun.
@@ -225,14 +251,14 @@ public sealed partial class DocumentsViewModel : ObservableObject
     public BulkObservableCollection<FileNode> Nodes { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasRoot), nameof(NewFolderLocation), nameof(GroupLocation), nameof(AutoGroupTip))]
-    [NotifyCanExecuteChangedFor(nameof(FindAllCommand), nameof(AutoGroupCommand))]
+    [NotifyPropertyChangedFor(nameof(HasRoot), nameof(NewFolderLocation), nameof(GroupLocation), nameof(AutoGroupTip), nameof(AutoAnalyzeTip))]
+    [NotifyCanExecuteChangedFor(nameof(FindAllCommand), nameof(AutoGroupCommand), nameof(AutoAnalyzeCommand))]
     private string? _rootFolder;
 
     public bool HasRoot => RootFolder is not null;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(NewFolderLocation), nameof(GroupLocation), nameof(AutoGroupTip))]
+    [NotifyPropertyChangedFor(nameof(NewFolderLocation), nameof(GroupLocation), nameof(AutoGroupTip), nameof(AutoAnalyzeTip))]
     private FileNode? _selectedNode;
 
     [ObservableProperty]
@@ -363,6 +389,8 @@ public sealed partial class DocumentsViewModel : ObservableObject
 
     partial void OnSelectedNodeChanged(FileNode? value)
     {
+        // Grup değişince analiz paneli o grubun cevabına geçer.
+        UpdateCurrentAnalysis();
         if (value is null || value.IsDirectory)
             return;
         if (!value.IsPdf)
@@ -513,6 +541,11 @@ public sealed partial class DocumentsViewModel : ObservableObject
             _requestedPath = newRequested;
         foreach (var row in _bulkRows.Concat(_docRows))
             row.Relocate(oldPath, newPath);
+        // Analiz sonuçları klasörle birlikte taşınır (gruplamada etiket eklenince klasör adı değişir).
+        if (_analysisStore.Relocate(oldPath, newPath))
+            SaveAnalysisStore();
+        if (AnalysisGroupFolder is not null && FileOps.Remap(AnalysisGroupFolder, oldPath, newPath) is not null)
+            UpdateCurrentAnalysis();
     }
 
     // ---------- Otomatik gruplama ----------
@@ -671,100 +704,22 @@ public sealed partial class DocumentsViewModel : ObservableObject
             return;
         }
 
-        if (GroupLocation is not { } folder)
-            return;
-        GroupStatusTip = null;
-        if (!ValidateTags())
+        if (IsAnalyzing)
         {
-            GroupStatus = "Etiket ayarlarındaki hataları düzeltin.";
+            // Analizin gruplama aşamasında bu düğme de "Durdur" görünür.
+            _analyzeCts?.Cancel();
             return;
         }
 
-        var tags = Tags.Select(t => t.ToTag()).ToList();
-        var options = new GroupingOptions(CaseMinDigits, CaseMaxDigits, SingleFileFolders);
-        var matcher = new TagMatcher(tags);
+        if (GroupLocation is not { } folder)
+            return;
+        GroupStatusTip = null;
         var cts = _groupCts = new CancellationTokenSource();
-        var token = cts.Token;
+        var stage = new GroupingStage();
         IsGrouping = true;
-        TreeMessage = "";
-        var warnings = new List<string>();
-        var stage = "dosya adları okunurken";
-        AppLog.Info(LogArea, $"Otomatik gruplama başladı: {folder} ({tags.Count} etiket)");
         try
         {
-            // 1. aşama: yalnızca dosya adları; PDF açılmaz, hızlıdır.
-            GroupStatus = "Dosya adları inceleniyor...";
-            var grouping = await Task.Run(() => GroupingPlanner.ScanFolder(folder, options, token), token);
-            if (grouping.Groups.Count == 0)
-            {
-                GroupStatus = grouping.Unchanged.Count == 0
-                    ? "Bu klasörde gruplanacak dosya yok."
-                    : $"Aynı dosya numarasını taşıyan dosya bulunamadı ({grouping.Unchanged.Count} dosya incelendi).";
-                return;
-            }
-
-            // 2. aşama: yalnızca gruplanan dosyaların içinde etiket aranır.
-            stage = "etiketler aranırken";
-            var hits = new Dictionary<string, List<TagEvidence>>();
-            if (!matcher.IsEmpty)
-            {
-                var toScan = grouping.Groups.Where(g => g.FilesToScan.Count > 0).ToList();
-                var total = toScan.Sum(g => g.FilesToScan.Count);
-                var done = 0;
-                foreach (var group in toScan)
-                {
-                    var found = hits[group.Number] = [];
-                    foreach (var file in group.FilesToScan)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        done++;
-                        // Grupta tüm etiketler bulunduysa kalan dosyalara bakmaya gerek yok.
-                        if (found.Select(h => h.TagIndex).Distinct().Count() == tags.Count)
-                            continue;
-                        GroupStatus = $"Etiketler aranıyor... {done}/{total} · {group.Number} · {Path.GetFileName(file)}";
-                        var scan = await ScanWithTimeoutAsync(matcher, file, token);
-                        if (scan.Error is not null)
-                            warnings.Add($"{Path.GetFileName(file)}: {scan.Error}");
-                        else if (scan.HasNoText)
-                            warnings.Add($"{Path.GetFileName(file)}: metin katmanı yok (taranmış görüntü olabilir), etiket aranamadı.");
-                        found.AddRange(scan.Hits
-                            .Where(h => found.All(f => f.TagIndex != h.TagIndex))
-                            .Select(h => new TagEvidence(h.TagIndex, tags[h.TagIndex].Name, file, h.Keyword)));
-                    }
-                }
-            }
-
-            stage = "önizleme hazırlanırken";
-            var plan = GroupingPlanner.BuildPlan(grouping, hits, tags);
-            GroupStatus = "";
-            if (!plan.HasChanges)
-            {
-                GroupStatus = "Değişiklik yok: dosyalar zaten numara klasörlerinde ve yeni etiket bulunamadı.";
-                return;
-            }
-
-            if (ConfirmGrouping is null || !await ConfirmGrouping(new GroupingPreviewViewModel(plan, warnings)))
-            {
-                GroupStatus = "Gruplama iptal edildi; hiçbir dosya taşınmadı.";
-                return;
-            }
-
-            stage = "dosyalar taşınırken";
-            GroupStatus = $"{plan.MoveCount} dosya taşınıyor...";
-            var progress = new Progress<string>(name => GroupStatus = $"Taşınıyor: {name}");
-            var result = await Task.Run(() => GroupingPlanner.Apply(plan, progress, CancellationToken.None));
-            foreach (var (source, destination) in result.Renamed.Concat(result.Moved))
-                Relocate(source, destination);
-
-            GroupStatus = $"{result.Moved.Count} dosya taşındı, {plan.Folders.Count(f => f.IsNew)} klasör oluşturuldu, {result.Renamed.Count} klasöre etiket eklendi." +
-                          (result.Failed.Count > 0 ? $" {result.Failed.Count} işlem yapılamadı; ayrıntı için üzerinde bekleyin." : "");
-            GroupStatusTip = result.Failed.Count > 0 ? string.Join(Environment.NewLine, result.Failed.Take(30)) : null;
-            AppLog.Info(LogArea, $"Otomatik gruplama bitti: {GroupStatus}");
-            if (result.Failed.Count > 0)
-                AppLog.Warning(LogArea, "Yapılamayan işlemler: " + string.Join(" / ", result.Failed));
-
-            // Yüzlerce numara klasörünü tek tek açmak ağacı yavaşlatır; yalnızca gruplanan klasör açık gelsin.
-            await ReloadTreeAsync(FileOps.SamePath(folder, RootFolder) ? [] : [folder]);
+            await GroupFolderAsync(folder, stage, cts.Token);
         }
         catch (OperationCanceledException)
         {
@@ -773,8 +728,8 @@ public sealed partial class DocumentsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            GroupStatus = $"Gruplama {stage} yarıda kaldı: {AppLog.Describe(ex)}";
-            AppErrors.Report(LogArea, $"Otomatik gruplama {stage} hata verdi. Hiçbir dosya kaybolmadı; ayrıntı günlükte.", ex);
+            GroupStatus = $"Gruplama {stage.Text} yarıda kaldı: {AppLog.Describe(ex)}";
+            AppErrors.Report(LogArea, $"Otomatik gruplama {stage.Text} hata verdi. Hiçbir dosya kaybolmadı; ayrıntı günlükte.", ex);
         }
         finally
         {
@@ -783,6 +738,110 @@ public sealed partial class DocumentsViewModel : ObservableObject
             cts.Dispose();
         }
     }
+
+    /// <summary>Hata mesajında gruplamanın hangi aşamada kaldığını söylemek için.</summary>
+    private sealed class GroupingStage
+    {
+        public string Text { get; set; } = "dosya adları okunurken";
+    }
+
+    /// <summary>
+    /// Gruplamanın kendisi. Değişiklik yoksa ya da plan uygulandıysa true; etiket hatası ya da önizlemede iptal edilirse false.
+    /// Durdurulursa <see cref="OperationCanceledException"/> fırlatır.
+    /// </summary>
+    private async Task<bool> GroupFolderAsync(string folder, GroupingStage stage, CancellationToken token)
+    {
+        if (!ValidateTags())
+        {
+            GroupStatus = "Etiket ayarlarındaki hataları düzeltin.";
+            return false;
+        }
+
+        var tags = Tags.Select(t => t.ToTag()).ToList();
+        var options = CurrentGroupingOptions;
+        var matcher = new TagMatcher(tags);
+        TreeMessage = "";
+        var warnings = new List<string>();
+        stage.Text = "dosya adları okunurken";
+        AppLog.Info(LogArea, $"Otomatik gruplama başladı: {folder} ({tags.Count} etiket)");
+
+        // 1. aşama: yalnızca dosya adları; PDF açılmaz, hızlıdır.
+        GroupStatus = "Dosya adları inceleniyor...";
+        var grouping = await Task.Run(() => GroupingPlanner.ScanFolder(folder, options, token), token);
+        if (grouping.Groups.Count == 0)
+        {
+            GroupStatus = grouping.Unchanged.Count == 0
+                ? "Bu klasörde gruplanacak dosya yok."
+                : $"Aynı dosya numarasını taşıyan dosya bulunamadı ({grouping.Unchanged.Count} dosya incelendi).";
+            return true;
+        }
+
+        // 2. aşama: yalnızca gruplanan dosyaların içinde etiket aranır.
+        stage.Text = "etiketler aranırken";
+        var hits = new Dictionary<string, List<TagEvidence>>();
+        if (!matcher.IsEmpty)
+        {
+            var toScan = grouping.Groups.Where(g => g.FilesToScan.Count > 0).ToList();
+            var total = toScan.Sum(g => g.FilesToScan.Count);
+            var done = 0;
+            foreach (var group in toScan)
+            {
+                var found = hits[group.Number] = [];
+                foreach (var file in group.FilesToScan)
+                {
+                    token.ThrowIfCancellationRequested();
+                    done++;
+                    // Grupta tüm etiketler bulunduysa kalan dosyalara bakmaya gerek yok.
+                    if (found.Select(h => h.TagIndex).Distinct().Count() == tags.Count)
+                        continue;
+                    GroupStatus = $"Etiketler aranıyor... {done}/{total} · {group.Number} · {Path.GetFileName(file)}";
+                    var scan = await ScanWithTimeoutAsync(matcher, file, token);
+                    if (scan.Error is not null)
+                        warnings.Add($"{Path.GetFileName(file)}: {scan.Error}");
+                    else if (scan.HasNoText)
+                        warnings.Add($"{Path.GetFileName(file)}: metin katmanı yok (taranmış görüntü olabilir), etiket aranamadı.");
+                    found.AddRange(scan.Hits
+                        .Where(h => found.All(f => f.TagIndex != h.TagIndex))
+                        .Select(h => new TagEvidence(h.TagIndex, tags[h.TagIndex].Name, file, h.Keyword)));
+                }
+            }
+        }
+
+        stage.Text = "önizleme hazırlanırken";
+        var plan = GroupingPlanner.BuildPlan(grouping, hits, tags);
+        GroupStatus = "";
+        if (!plan.HasChanges)
+        {
+            GroupStatus = "Değişiklik yok: dosyalar zaten numara klasörlerinde ve yeni etiket bulunamadı.";
+            return true;
+        }
+
+        if (ConfirmGrouping is null || !await ConfirmGrouping(new GroupingPreviewViewModel(plan, warnings)))
+        {
+            GroupStatus = "Gruplama iptal edildi; hiçbir dosya taşınmadı.";
+            return false;
+        }
+
+        stage.Text = "dosyalar taşınırken";
+        GroupStatus = $"{plan.MoveCount} dosya taşınıyor...";
+        var progress = new Progress<string>(name => GroupStatus = $"Taşınıyor: {name}");
+        var result = await Task.Run(() => GroupingPlanner.Apply(plan, progress, CancellationToken.None));
+        foreach (var (source, destination) in result.Renamed.Concat(result.Moved))
+            Relocate(source, destination);
+
+        GroupStatus = $"{result.Moved.Count} dosya taşındı, {plan.Folders.Count(f => f.IsNew)} klasör oluşturuldu, {result.Renamed.Count} klasöre etiket eklendi." +
+                      (result.Failed.Count > 0 ? $" {result.Failed.Count} işlem yapılamadı; ayrıntı için üzerinde bekleyin." : "");
+        GroupStatusTip = result.Failed.Count > 0 ? string.Join(Environment.NewLine, result.Failed.Take(30)) : null;
+        AppLog.Info(LogArea, $"Otomatik gruplama bitti: {GroupStatus}");
+        if (result.Failed.Count > 0)
+            AppLog.Warning(LogArea, "Yapılamayan işlemler: " + string.Join(" / ", result.Failed));
+
+        // Yüzlerce numara klasörünü tek tek açmak ağacı yavaşlatır; yalnızca gruplanan klasör açık gelsin.
+        await ReloadTreeAsync(FileOps.SamePath(folder, RootFolder) ? [] : [folder]);
+        return true;
+    }
+
+    private GroupingOptions CurrentGroupingOptions => new(CaseMinDigits, CaseMaxDigits, SingleFileFolders);
 
     /// <summary>Bir dosyanın etiket aramasını arka planda yapar; çok uzun sürerse beklemeyi bırakır.</summary>
     private static async Task<FileTagScan> ScanWithTimeoutAsync(TagMatcher matcher, string file, CancellationToken token)
@@ -798,6 +857,371 @@ public sealed partial class DocumentsViewModel : ObservableObject
             // Arka plandaki okuma bitince sonucu sessizce atılır.
             _ = task.ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
             return new FileTagScan(file, [], false, $"{FileScanTimeout.TotalSeconds:0} saniyede okunamadı, atlandı");
+        }
+    }
+
+    // ---------- Otomatik analiz ----------
+
+    private CancellationTokenSource? _analyzeCts;
+    private readonly AnalysisStore _analysisStore = new(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WebAutomater", "analiz-sonuclari.json"));
+
+    /// <summary>API ayarları (endpoint, başlıklar, gövde şablonu, sonuç alanı).</summary>
+    public AnalysisSettingsViewModel AnalysisSettings { get; }
+
+    /// <summary>Ayar penceresini açar. Görünüm tarafından atanır.</summary>
+    public Action? ShowAnalysisSettings { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AutoAnalyzeText))]
+    [NotifyCanExecuteChangedFor(nameof(ReanalyzeCurrentCommand))]
+    private bool _isAnalyzing;
+
+    public string AutoAnalyzeText => IsAnalyzing ? "Durdur" : "Otomatik analiz et";
+
+    public string AutoAnalyzeTip => GroupLocation is { } location
+        ? "Dosyalar gruplanmamışsa önce gruplar. Sonra her grup klasöründe adında \"ana döküman\" geçen PDF'lerin metnini sırayla API'ye gönderir; cevaplar analiz panelinde, gruba göre görünür. Daha önce analiz edilmiş ve dosyaları değişmemiş gruplar atlanır.\n" +
+          $"Klasör: {location}"
+        : "Önce bir klasör seçin.";
+
+    /// <summary>Analiz paneli açık mı? Açılınca Excel paneli kapanır.</summary>
+    [ObservableProperty]
+    private bool _isAnalysisPanelOpen;
+
+    public const double DefaultAnalysisPanelWidth = 380;
+
+    [ObservableProperty]
+    private double _analysisPanelWidth = DefaultAnalysisPanelWidth;
+
+    partial void OnIsAnalysisPanelOpenChanged(bool value)
+    {
+        // Ekranda gereksiz yer kaplamasın: analiz paneli açılınca Excel paneli kapanır.
+        if (value)
+            IsExcelPanelOpen = false;
+        SaveSettings();
+    }
+
+    partial void OnAnalysisPanelWidthChanged(double value) => SaveSettings();
+
+    /// <summary>Panelde gösterilen grup klasörü (açık dosyanın ya da seçili klasörün grubu).</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ReanalyzeCurrentCommand))]
+    private string? _analysisGroupFolder;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAnalysis), nameof(AnalysisMeta), nameof(AnalysisRawBody), nameof(AnalysisWarningsText),
+        nameof(HasAnalysisWarnings))]
+    [NotifyCanExecuteChangedFor(nameof(CopyAnalysisCommand))]
+    private AnalysisRecord? _currentAnalysis;
+
+    public string AnalysisTitle => AnalysisGroupFolder is { } folder ? Path.GetFileName(folder) : "Analiz";
+
+    /// <summary>Kayıt yoksa ya da başarısızsa gösterilecek açıklama.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAnalysisMessage))]
+    private string _analysisMessage = "Bir grup klasöründeki dosyayı seçin.";
+
+    [ObservableProperty]
+    private bool _analysisMessageIsError;
+
+    public bool HasAnalysisMessage => AnalysisMessage.Length > 0;
+
+    public bool HasAnalysis => CurrentAnalysis is not null;
+
+    [ObservableProperty]
+    private bool _showAnalysisRaw;
+
+    public ObservableCollection<AnalysisLineViewModel> AnalysisLines { get; } = [];
+
+    public string AnalysisMeta => CurrentAnalysis is not { } r
+        ? ""
+        : $"{r.AnalyzedAt:dd.MM.yyyy HH:mm} · {string.Join(", ", r.Files)}" +
+          (r.StatusCode is { } code ? $" · HTTP {code} · {r.ElapsedSeconds:0.0} sn" : "");
+
+    public string AnalysisRawBody => CurrentAnalysis is { Body.Length: > 0 } r ? AnalysisResponseReader.Pretty(r.Body) : "(yanıt yok)";
+
+    public string AnalysisWarningsText => CurrentAnalysis is { Warnings.Count: > 0 } r ? string.Join(Environment.NewLine, r.Warnings) : "";
+
+    public bool HasAnalysisWarnings => AnalysisWarningsText.Length > 0;
+
+    partial void OnAnalysisGroupFolderChanged(string? value) => OnPropertyChanged(nameof(AnalysisTitle));
+
+    private bool CanAutoAnalyze() => RootFolder is not null;
+
+    [RelayCommand]
+    private void OpenAnalysisSettings() => ShowAnalysisSettings?.Invoke();
+
+    [RelayCommand]
+    private void ToggleAnalysisPanel() => IsAnalysisPanelOpen = !IsAnalysisPanelOpen;
+
+    /// <summary>
+    /// Gruplanmamış dosya varsa önce gruplar (önizlemeyle), sonra her grup klasörünün ana dokümanlarını sırayla API'ye gönderir.
+    /// Sürerken basılırsa durdurur.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanAutoAnalyze), AllowConcurrentExecutions = true)]
+    private async Task AutoAnalyzeAsync()
+    {
+        if (_analyzeCts is not null)
+        {
+            _analyzeCts.Cancel();
+            return;
+        }
+
+        if (IsGrouping || GroupLocation is not { } folder)
+            return;
+        GroupStatusTip = null;
+        var settings = AnalysisSettings.ToSettings();
+        if (AnalysisRequestBuilder.Validate(settings).Errors is { Count: > 0 } errors)
+        {
+            GroupStatus = $"Önce ⚙ ile analiz API'sini ayarlayın: {errors[0]}";
+            ShowAnalysisSettings?.Invoke();
+            return;
+        }
+
+        var cts = _analyzeCts = new CancellationTokenSource();
+        var token = cts.Token;
+        var stage = new GroupingStage();
+        IsAnalyzing = true;
+        IsGrouping = true;
+        try
+        {
+            var options = CurrentGroupingOptions;
+            // Seçili klasör zaten bir grup klasörüyse yalnızca o analiz edilir; içini yeniden gruplamaya kalkılmaz.
+            var single = AnalysisRunner.IsCaseFolder(folder, options, out _) &&
+                         (await Task.Run(() => AnalysisRunner.FindGroups(folder, options, settings.MainDocumentKeywords), token)) is [{ } only] &&
+                         FileOps.SamePath(only.Folder, folder);
+            if (!single)
+            {
+                GroupStatus = "Gruplama denetleniyor...";
+                var scan = await Task.Run(() => GroupingPlanner.ScanFolder(folder, options, token), token);
+                if (scan.Groups.Any(g => g.IncomingFiles.Count > 0 || g.MergedFolders.Count > 0))
+                {
+                    AppLog.Info(LogArea, "Otomatik analiz: gruplanmamış dosyalar var, önce gruplanıyor.");
+                    if (!await GroupFolderAsync(folder, stage, token))
+                    {
+                        GroupStatus += " Analiz başlatılmadı.";
+                        return;
+                    }
+                }
+            }
+
+            IsGrouping = false;
+            await AnalyzeGroupsAsync(folder, settings, onlyFolder: null, force: false, token);
+        }
+        catch (OperationCanceledException)
+        {
+            GroupStatus = "Analiz durduruldu. Tamamlanan grupların cevapları saklandı.";
+            AppLog.Info(LogArea, "Otomatik analiz kullanıcı tarafından durduruldu.");
+        }
+        catch (Exception ex)
+        {
+            GroupStatus = $"Analiz yarıda kaldı: {AppLog.Describe(ex)}";
+            AppErrors.Report(LogArea, "Otomatik analiz hata verdi. Tamamlanan grupların cevapları saklandı; ayrıntı günlükte.", ex);
+        }
+        finally
+        {
+            _analyzeCts = null;
+            IsAnalyzing = false;
+            IsGrouping = false;
+            cts.Dispose();
+        }
+    }
+
+    private bool CanReanalyzeCurrent() => !IsAnalyzing && AnalysisGroupFolder is not null;
+
+    /// <summary>Paneldeki grubu (dosyaları değişmemiş olsa da) yeniden analiz eder.</summary>
+    [RelayCommand(CanExecute = nameof(CanReanalyzeCurrent))]
+    private async Task ReanalyzeCurrentAsync()
+    {
+        if (AnalysisGroupFolder is not { } group || _analyzeCts is not null)
+            return;
+        var settings = AnalysisSettings.ToSettings();
+        if (AnalysisRequestBuilder.Validate(settings).Errors is { Count: > 0 } errors)
+        {
+            AnalysisMessage = $"Önce ⚙ ile analiz API'sini ayarlayın: {errors[0]}";
+            AnalysisMessageIsError = true;
+            ShowAnalysisSettings?.Invoke();
+            return;
+        }
+
+        var cts = _analyzeCts = new CancellationTokenSource();
+        IsAnalyzing = true;
+        try
+        {
+            await AnalyzeGroupsAsync(group, settings, onlyFolder: group, force: true, cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            GroupStatus = "Analiz durduruldu.";
+        }
+        catch (Exception ex)
+        {
+            GroupStatus = $"Analiz yarıda kaldı: {AppLog.Describe(ex)}";
+            AppErrors.Report(LogArea, "Analiz hata verdi; ayrıntı günlükte.", ex);
+        }
+        finally
+        {
+            _analyzeCts = null;
+            IsAnalyzing = false;
+            cts.Dispose();
+        }
+    }
+
+    private async Task AnalyzeGroupsAsync(string folder, AnalysisApiSettings settings, string? onlyFolder, bool force,
+        CancellationToken token)
+    {
+        var options = CurrentGroupingOptions;
+        GroupStatus = "Grup klasörleri aranıyor...";
+        var groups = await Task.Run(() => onlyFolder is null
+            ? AnalysisRunner.FindGroups(folder, options, settings.MainDocumentKeywords)
+            : [AnalysisRunner.FindGroups(onlyFolder, options, settings.MainDocumentKeywords)
+                   .FirstOrDefault(g => FileOps.SamePath(g.Folder, onlyFolder))
+               ?? new AnalysisGroup(onlyFolder, Path.GetFileName(onlyFolder), "", [])], token);
+        if (groups.Count == 0)
+        {
+            GroupStatus = "Analiz edilecek grup klasörü yok (34765 ya da 34765-etiket gibi numara klasörleri).";
+            return;
+        }
+
+        IsAnalysisPanelOpen = true;
+        AppLog.Info(LogArea, $"Otomatik analiz başladı: {folder} ({groups.Count} grup)");
+        using var client = AnalysisRunner.CreateClient(settings);
+        var done = 0;
+        var failed = new List<string>();
+        var noMain = new List<string>();
+        var skipped = 0;
+        for (var i = 0; i < groups.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var group = groups[i];
+            if (group.MainDocuments.Count == 0)
+            {
+                noMain.Add(group.Name);
+                continue;
+            }
+
+            if (!force && _analysisStore.Get(group.Folder) is { IsSuccess: true } previous &&
+                previous.Fingerprint == AnalysisRunner.Fingerprint(group.MainDocuments))
+            {
+                skipped++;
+                continue;
+            }
+
+            GroupStatus = $"Analiz ediliyor... {i + 1}/{groups.Count} · {group.Name}";
+            if (FileOps.SamePath(AnalysisGroupFolder, group.Folder))
+                ShowAnalysisMessage("Analiz ediliyor...", isError: false);
+            var record = await AnalysisRunner.AnalyzeAsync(client, settings, group, token);
+            _analysisStore.Set(record);
+            SaveAnalysisStore();
+            if (record.IsSuccess)
+                done++;
+            else
+            {
+                failed.Add($"{group.Name}: {record.Error}");
+                // Ayrıntı günlüğe; yanıt içeriği (belge bilgisi) yazılmaz.
+                AppLog.Warning(LogArea, $"Analiz başarısız: {group.Folder}: HTTP {record.StatusCode?.ToString() ?? "-"}");
+            }
+
+            if (FileOps.SamePath(AnalysisGroupFolder, group.Folder))
+                UpdateCurrentAnalysis();
+        }
+
+        var parts = new List<string> { $"{done} grup analiz edildi" };
+        if (skipped > 0)
+            parts.Add($"{skipped} grup önceden analiz edilmiş, atlandı");
+        if (noMain.Count > 0)
+            parts.Add($"{noMain.Count} grupta ana doküman yok");
+        if (failed.Count > 0)
+            parts.Add($"{failed.Count} grupta hata (ayrıntı için üzerinde bekleyin)");
+        GroupStatus = string.Join(", ", parts) + ".";
+        var tip = failed.Concat(noMain.Select(n => $"{n}: adında \"{settings.MainDocumentKeywords}\" geçen PDF yok")).ToList();
+        GroupStatusTip = tip.Count == 0 ? null : string.Join(Environment.NewLine, tip.Take(30));
+        AppLog.Info(LogArea, $"Otomatik analiz bitti: {GroupStatus}");
+        UpdateCurrentAnalysis();
+    }
+
+    private void SaveAnalysisStore()
+    {
+        try
+        {
+            _analysisStore.Save();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warning(LogArea, "Analiz sonuçları kaydedilemedi.", ex);
+        }
+    }
+
+    /// <summary>
+    /// Seçili dosyanın (yoksa açık PDF'in) grubunu bulur ve panelde o grubun cevabını gösterir. Üst klasörlere doğru bakılır:
+    /// analizi olan ilk klasör, yoksa ilk numara klasörü.
+    /// </summary>
+    private void UpdateCurrentAnalysis()
+    {
+        var path = SelectedNode?.FullPath ?? Document?.Path;
+        string? group = null;
+        AnalysisRecord? record = null;
+        if (path is not null)
+        {
+            var dir = SelectedNode is { IsDirectory: true } && FileOps.SamePath(SelectedNode.FullPath, path) ? path : Path.GetDirectoryName(path);
+            var options = CurrentGroupingOptions;
+            for (; dir is not null; dir = Path.GetDirectoryName(dir))
+            {
+                if (_analysisStore.Get(dir) is { } found)
+                {
+                    group = dir;
+                    record = found;
+                    break;
+                }
+
+                if (group is null && AnalysisRunner.IsCaseFolder(dir, options, out _))
+                    group = dir;
+                if (RootFolder is not null && FileOps.SamePath(dir, RootFolder))
+                    break;
+            }
+        }
+
+        AnalysisGroupFolder = group;
+        CurrentAnalysis = record;
+        AnalysisLines.Clear();
+        if (group is null)
+            ShowAnalysisMessage("Bir grup klasöründeki dosyayı seçin; o grubun cevabı burada görünür.", isError: false);
+        else if (record is null)
+            ShowAnalysisMessage(IsAnalyzing ? "Bu grup henüz analiz edilmedi; sırası gelince cevabı burada görünür."
+                : "Bu grup henüz analiz edilmedi. Dosyalar panelindeki \"Otomatik analiz et\" ya da aşağıdaki \"Analiz et\" ile başlatın.", isError: false);
+        else if (!record.IsSuccess)
+            ShowAnalysisMessage(record.Error ?? "Analiz başarısız.", isError: true);
+        else
+        {
+            ShowAnalysisMessage("", isError: false);
+            foreach (var line in AnalysisResponseReader.ToLines(record.Content!))
+                AnalysisLines.Add(new AnalysisLineViewModel(line));
+        }
+    }
+
+    private void ShowAnalysisMessage(string text, bool isError)
+    {
+        AnalysisMessage = text;
+        AnalysisMessageIsError = isError;
+    }
+
+    private bool CanCopyAnalysis() => CurrentAnalysis is not null;
+
+    [RelayCommand(CanExecute = nameof(CanCopyAnalysis))]
+    private async Task CopyAnalysisAsync()
+    {
+        if (CurrentAnalysis is not { } record || Host?.Clipboard is not { } clipboard)
+            return;
+        var text = ShowAnalysisRaw || !record.IsSuccess
+            ? AnalysisRawBody
+            : AnalysisResponseReader.ToPlainText(AnalysisResponseReader.ToLines(record.Content!));
+        try
+        {
+            await clipboard.SetTextAsync(text);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            AppLog.Warning(LogArea, "Analiz sonucu panoya kopyalanamadı.", ex);
         }
     }
 
@@ -912,6 +1336,8 @@ public sealed partial class DocumentsViewModel : ObservableObject
     {
         var old = Document;
         Document = document;
+        if (SelectedNode is null)
+            UpdateCurrentAnalysis();
         ClearDocIdentifiers();
         // Kapatma, süren bir sayfa çiziminin bitmesini bekleyebilir; arayüz iş parçacığında yapılmaz.
         if (old is not null)
@@ -1544,7 +1970,19 @@ public sealed partial class DocumentsViewModel : ObservableObject
         string? LoginTokenField = null,
         bool LoginAutoRefresh = true,
         bool ExcelPanelOpen = true,
-        double ExcelPanelWidth = DefaultExcelPanelWidth);
+        double ExcelPanelWidth = DefaultExcelPanelWidth,
+        string? AnalysisEndpoint = null,
+        string? AnalysisMethod = null,
+        // API anahtarı içerir: Windows'ta kullanıcıya özel şifreli.
+        string? AnalysisHeaders = null,
+        string? AnalysisBody = null,
+        string? AnalysisResultField = null,
+        string? AnalysisKeywords = null,
+        int AnalysisTimeoutSeconds = 300,
+        int AnalysisMaxTextChars = 0,
+        bool AnalysisAllowInsecure = false,
+        bool AnalysisPanelOpen = false,
+        double AnalysisPanelWidth = DefaultAnalysisPanelWidth);
 
     private static string SettingsPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WebAutomater", "belge-tarama.json");
@@ -1582,6 +2020,24 @@ public sealed partial class DocumentsViewModel : ObservableObject
                 CustomerQuery?.ResultField ?? "value", IntelQuery?.ResultField ?? "value",
                 SecretStore.Protect(NullIfEmpty(Session?.TokenRequestText)), SecretStore.Protect(NullIfEmpty(Session?.SessionRequestText)),
                 NullIfEmpty(Session?.TokenField), Session?.AutoRefresh ?? true, IsExcelPanelOpen, ExcelPanelWidth);
+            if (AnalysisSettings?.ToSettings() is { } analysis)
+            {
+                settings = settings with
+                {
+                    AnalysisEndpoint = NullIfEmpty(analysis.Endpoint),
+                    AnalysisMethod = analysis.Method,
+                    AnalysisHeaders = SecretStore.Protect(NullIfEmpty(analysis.Headers)),
+                    AnalysisBody = NullIfEmpty(analysis.Body),
+                    AnalysisResultField = NullIfEmpty(analysis.ResultField),
+                    AnalysisKeywords = analysis.MainDocumentKeywords,
+                    AnalysisTimeoutSeconds = analysis.TimeoutSeconds,
+                    AnalysisMaxTextChars = analysis.MaxTextChars,
+                    AnalysisAllowInsecure = analysis.AllowInsecure,
+                    AnalysisPanelOpen = IsAnalysisPanelOpen,
+                    AnalysisPanelWidth = AnalysisPanelWidth,
+                };
+            }
+
             File.WriteAllText(SettingsPath, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
         }
         catch (Exception ex)
@@ -1598,6 +2054,7 @@ public sealed partial class DocumentsViewModel : ObservableObject
         _openCts?.Cancel();
         _bulkCts?.Cancel();
         _groupCts?.Cancel();
+        _analyzeCts?.Cancel();
         Session.Dispose();
         Document?.Dispose();
     }

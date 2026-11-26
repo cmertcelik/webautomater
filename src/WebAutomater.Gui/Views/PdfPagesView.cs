@@ -852,18 +852,8 @@ public sealed class PdfPagesView : Control
         return text.Length;
     }
 
-    private static string GetDocumentText(PdfDocument document)
-    {
-        var pages = new List<string>(document.PageCount);
-        for (var i = 0; i < document.PageCount; i++)
-        {
-            var layout = document.GetTextLayout(i);
-            pages.Add(string.Join('\n', layout.GetText(0, layout.Count).Split('\n').Select(l => l.TrimEnd())).Trim('\n'));
-        }
-
-        // Sayfalar arasında iki boş satır.
-        return string.Join("\n\n\n", pages.Where(p => p.Length > 0)).Replace("\n", Environment.NewLine);
-    }
+    // Sayfalar arasında iki boş satır; satır sonları sistemin biçiminde (Not Defteri için).
+    private static string GetDocumentText(PdfDocument document) => document.GetReadingText().Replace("\n", Environment.NewLine);
 
     private async Task CopySelectionAsync()
     {
