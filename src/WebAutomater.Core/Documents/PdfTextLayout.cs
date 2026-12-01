@@ -263,6 +263,22 @@ public sealed class PdfTextLayout
         return sb.ToString();
     }
 
+    /// <summary>
+    /// Kopyalanacak metni toparlar: satır sonlarındaki boşluklar ile baştaki ve sondaki boş satırlar atılır.
+    /// Okuma sırası düzeni satır başlarına girinti, parçalar arasına açıklık kadar boşluk koyar; seçim bir satırın
+    /// sonunu geçip sonraki satırın girintisine ya da iki parça arasındaki açıklığa taşınca bu boşluklar metnin
+    /// sonuna eklenmesin. Satırların girintisi ve aradaki boş satırlar (paragraflar) korunur.
+    /// </summary>
+    public static string Tidy(string text)
+    {
+        var lines = text.Split('\n').Select(l => l.TrimEnd()).ToList();
+        var first = lines.FindIndex(l => l.Length > 0);
+        if (first < 0)
+            return "";
+        var last = lines.FindLastIndex(l => l.Length > 0);
+        return string.Join('\n', lines.Skip(first).Take(last - first + 1));
+    }
+
     /// <summary>Aralığı ekranda boyamak için dikdörtgenler: her satır için bir tane.</summary>
     public IReadOnlyList<PdfRect> GetSelectionRects(int start, int end)
     {

@@ -187,6 +187,22 @@ public class PdfReadingOrderTests : IDisposable
     }
 
     [Fact]
+    public void Selection_running_into_the_next_lines_indent_copies_no_trailing_spaces()
+    {
+        using var doc = Open(0, Petition);
+        var layout = doc.GetTextLayout(0);
+        var all = layout.GetText(0, layout.Count);
+        var start = all.IndexOf("Geregini", StringComparison.Ordinal);
+        // Fare bir sonraki satırın ("Ali Veli", sağa girintili) solunda bırakıldı: imleç yazısının önünde.
+        var end = all.IndexOf("Ali Veli", StringComparison.Ordinal);
+
+        var raw = layout.GetText(start, end);
+        Assert.EndsWith("    ", raw);
+        Assert.Equal("Geregini saygilarimla rica ederim.", PdfTextLayout.Tidy(raw));
+        Assert.Equal("a\n  b\n\nc", PdfTextLayout.Tidy("\n  \na   \n  b\n \nc  \n\n   "));
+    }
+
+    [Fact]
     public void Indentation_and_paragraph_gaps_are_kept()
     {
         using var doc = Open(0, Petition);

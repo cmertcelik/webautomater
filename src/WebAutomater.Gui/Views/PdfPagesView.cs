@@ -817,7 +817,10 @@ public sealed class PdfPagesView : Control
         InvalidateVisual();
     }
 
-    /// <summary>Seçili yazı; sayfalar ve satırlar alt satıra geçerek ayrılır.</summary>
+    /// <summary>
+    /// Seçili yazı; sayfalar ve satırlar alt satıra geçerek ayrılır. Satır sonlarındaki boşluklar ve baştaki/sondaki
+    /// boş satırlar atılır (seçim sonraki satırın girintisine taşsa da metnin sonuna boşluk eklenmez).
+    /// </summary>
     public string GetSelectedText()
     {
         if (_anchor is not { } a || _focus is not { } f || a == f)
@@ -830,7 +833,7 @@ public sealed class PdfPagesView : Control
             parts.Add(GetLayout(page).GetText(from, to));
         }
 
-        return string.Join('\n', parts).Replace("\n", Environment.NewLine);
+        return PdfTextLayout.Tidy(string.Join('\n', parts)).Replace("\n", Environment.NewLine);
     }
 
     /// <summary>

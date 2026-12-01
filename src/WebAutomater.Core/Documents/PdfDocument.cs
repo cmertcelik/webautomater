@@ -264,7 +264,7 @@ public sealed class PdfDocument : IDisposable
         {
             token.ThrowIfCancellationRequested();
             var layout = GetTextLayout(i);
-            pages.Add(string.Join('\n', layout.GetText(0, layout.Count).Split('\n').Select(l => l.TrimEnd())).Trim('\n'));
+            pages.Add(PdfTextLayout.Tidy(layout.GetText(0, layout.Count)));
         }
 
         return string.Join("\n\n\n", pages.Where(p => p.Length > 0));
