@@ -872,6 +872,12 @@ public sealed partial class DocumentsViewModel : ObservableObject
     /// <summary>Ayar penceresini açar. Görünüm tarafından atanır.</summary>
     public Action? ShowAnalysisSettings { get; set; }
 
+    /// <summary>
+    /// Klasörde önceden analiz edilmiş gruplar varsa ne yapılacağını sorar (parametre: kayıtlı grup sayısı).
+    /// null dönerse vazgeçilmiştir. Görünüm tarafından atanır.
+    /// </summary>
+    public Func<int, Task<AnalyzeMode?>>? AskAnalyzeMode { get; set; }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(AutoAnalyzeText))]
     [NotifyCanExecuteChangedFor(nameof(ReanalyzeCurrentCommand))]
@@ -880,7 +886,7 @@ public sealed partial class DocumentsViewModel : ObservableObject
     public string AutoAnalyzeText => IsAnalyzing ? "Durdur" : "Otomatik analiz et";
 
     public string AutoAnalyzeTip => GroupLocation is { } location
-        ? "Dosyalar gruplanmamışsa önce gruplar. Sonra her grup klasöründe adında \"ana döküman\" geçen PDF'lerin metnini sırayla API'ye gönderir; cevaplar analiz panelinde, gruba göre görünür. Daha önce analiz edilmiş ve dosyaları değişmemiş gruplar atlanır.\n" +
+        ? "Dosyalar gruplanmamışsa önce gruplar. Sonra her grup klasöründe adında \"ana döküman\" geçen PDF'lerin metnini sırayla API'ye gönderir; cevaplar analiz panelinde, gruba göre görünür. Daha önce analiz edilmiş gruplar varsa sıfırdan mı yoksa yalnızca eksikler mi analiz edilsin diye sorar.\n" +
           $"Klasör: {location}"
         : "Önce bir klasör seçin.";
 
@@ -978,6 +984,16 @@ public sealed partial class DocumentsViewModel : ObservableObject
             return;
         }
 
+        // Önceden analiz edilmiş gruplar varsa kullanıcıya sorulur: sıfırdan mı, yalnızca eksikler mi?
+        var fromScratch = false;
+        if (_analysisStore.CountUnder(folder) is > 0 and var previousCount)
+        {
+            var mode = AskAnalyzeMode is null ? AnalyzeMode.OnlyMissing : await AskAnalyzeMode(previousCount);
+            if (mode is null || _analyzeCts is not null || IsGrouping)
+                return;
+            fromScratch = mode == AnalyzeMode.FromScratch;
+        }
+
         var cts = _analyzeCts = new CancellationTokenSource();
         var token = cts.Token;
         var stage = new GroupingStage();
@@ -1006,7 +1022,16 @@ public sealed partial class DocumentsViewModel : ObservableObject
             }
 
             IsGrouping = false;
-            await AnalyzeGroupsAsync(folder, settings, onlyFolder: null, force: false, token);
+            if (fromScratch)
+            {
+                // Eski cevaplar silinir; panel analiz ilerledikçe yenileriyle dolar.
+                var removed = _analysisStore.RemoveUnder(folder);
+                SaveAnalysisStore();
+                UpdateCurrentAnalysis();
+                AppLog.Info(LogArea, $"Otomatik analiz sıfırdan: {removed} eski sonuç silindi.");
+            }
+
+            await AnalyzeGroupsAsync(folder, settings, onlyFolder: null, force: fromScratch, token);
         }
         catch (OperationCanceledException)
         {
@@ -2058,4 +2083,14 @@ public sealed partial class DocumentsViewModel : ObservableObject
         Session.Dispose();
         Document?.Dispose();
     }
+}
+
+/// <summary>Önceden analiz edilmiş gruplar varken otomatik analizin nasıl yapılacağı.</summary>
+public enum AnalyzeMode
+{
+    /// <summary>Eski sonuçlar silinir, bütün gruplar yeniden analiz edilir.</summary>
+    FromScratch,
+
+    /// <summary>Başarıyla analiz edilmiş ve dosyaları değişmemiş gruplar atlanır.</summary>
+    OnlyMissing,
 }

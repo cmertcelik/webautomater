@@ -199,6 +199,24 @@ public class AnalysisGroupTests : IDisposable
     }
 
     [Fact]
+    public void Store_removes_only_records_under_a_folder()
+    {
+        var store = new AnalysisStore(Path.Combine(_root, "sonuclar.json"));
+        AnalysisRecord Record(string folder) =>
+            new(folder, Path.GetFileName(folder), DateTime.Now, ["a.pdf"], "iz", 200, "OK", "{}", "içerik", null, 1, []);
+        var cases = Path.Combine(_root, "davalar");
+        store.Set(Record(Path.Combine(cases, "1")));
+        store.Set(Record(Path.Combine(cases, "2")));
+        store.Set(Record(Path.Combine(_root, "davalar-eski", "3")));
+
+        Assert.Equal(2, store.CountUnder(cases));
+        Assert.Equal(1, store.CountUnder(Path.Combine(cases, "1")));
+        Assert.Equal(2, store.RemoveUnder(cases + Path.DirectorySeparatorChar));
+        Assert.Equal(0, store.CountUnder(cases));
+        Assert.NotNull(store.Get(Path.Combine(_root, "davalar-eski", "3")));
+    }
+
+    [Fact]
     public async Task Analyzes_a_group_against_an_api()
     {
         Touch("34765/34765 ana döküman.pdf", "Vesayet karari metni");

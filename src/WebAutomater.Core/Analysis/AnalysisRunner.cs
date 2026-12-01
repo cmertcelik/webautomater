@@ -269,6 +269,26 @@ public sealed class AnalysisStore(string path)
 
     public void Set(AnalysisRecord record) => _records[Key(record.Folder)] = record;
 
+    /// <summary><paramref name="folder"/> ve altındaki klasörlerin kayıt sayısı.</summary>
+    public int CountUnder(string folder) => KeysUnder(folder).Count;
+
+    /// <summary><paramref name="folder"/> ve altındaki klasörlerin kayıtlarını siler (sıfırdan analiz için).</summary>
+    public int RemoveUnder(string folder)
+    {
+        var keys = KeysUnder(folder);
+        foreach (var key in keys)
+            _records.Remove(key);
+        return keys.Count;
+    }
+
+    private List<string> KeysUnder(string folder)
+    {
+        var root = Key(folder);
+        var prefix = root + Path.DirectorySeparatorChar;
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        return _records.Keys.Where(k => PathComparer.Equals(k, root) || k.StartsWith(prefix, comparison)).ToList();
+    }
+
     /// <summary>Klasör ya da üst klasörü taşınınca/yeniden adlandırılınca kayıtlar yeni yola geçer.</summary>
     public bool Relocate(string oldPath, string newPath)
     {

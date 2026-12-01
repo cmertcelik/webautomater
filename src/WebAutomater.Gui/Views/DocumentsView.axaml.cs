@@ -220,6 +220,7 @@ public partial class DocumentsView : UserControl
             _highlightSource.PropertyChanged += OnViewModelPropertyChanged;
             _highlightSource.ShowAnalysisSettings = ShowAnalysisSettings;
             _highlightSource.ConfirmGrouping = ConfirmGroupingAsync;
+            _highlightSource.AskAnalyzeMode = AskAnalyzeModeAsync;
             _highlightSource.ShowQueryResults = ShowQueryResults;
         }
     }
@@ -241,6 +242,17 @@ public partial class DocumentsView : UserControl
             return await window.ShowDialog<bool>(owner);
         var closed = new TaskCompletionSource<bool>();
         window.Closed += (_, _) => closed.TrySetResult(false);
+        window.Show();
+        return await closed.Task;
+    }
+
+    private async Task<AnalyzeMode?> AskAnalyzeModeAsync(int previousCount)
+    {
+        var window = new AnalyzeModeWindow(previousCount);
+        if (TopLevel.GetTopLevel(this) is Window owner)
+            return await window.ShowDialog<AnalyzeMode?>(owner);
+        var closed = new TaskCompletionSource<AnalyzeMode?>();
+        window.Closed += (_, _) => closed.TrySetResult(null);
         window.Show();
         return await closed.Task;
     }
