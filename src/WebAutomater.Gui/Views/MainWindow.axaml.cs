@@ -13,7 +13,6 @@ public partial class MainWindow : Window
             if (DataContext is ShellViewModel vm)
             {
                 vm.Automation.Host = this;
-                vm.Documents.Host = this;
             }
         };
         Closing += (_, _) => (DataContext as ShellViewModel)?.Shutdown();

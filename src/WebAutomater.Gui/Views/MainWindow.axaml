@@ -9,19 +9,8 @@
         Width="1400" Height="860" MinWidth="1000" MinHeight="600"
         WindowStartupLocation="CenterScreen">
 
-  <!-- Sekmeler TabStrip + Panel ile kuruldu: görünümler ağaçtan çıkmadığı için sekme değişince
-       kaydırma konumu, seçim ve PDF önbelleği korunur. Yeni sekme = bir TabStripItem + bir görünüm. -->
   <Panel>
-  <DockPanel>
-    <TabStrip DockPanel.Dock="Top" SelectedIndex="{Binding SelectedTabIndex}" Margin="8,2,8,0">
-      <TabStripItem Content="Web Otomasyon" FontSize="15" />
-      <TabStripItem Content="Belge Tarama" FontSize="15" />
-    </TabStrip>
-    <Panel>
-      <views:WebAutomationView DataContext="{Binding Automation}" IsVisible="{Binding $parent[Window].((vm:ShellViewModel)DataContext).IsAutomationTab}" />
-      <views:DocumentsView DataContext="{Binding Documents}" IsVisible="{Binding $parent[Window].((vm:ShellViewModel)DataContext).IsDocumentsTab}" />
-    </Panel>
-  </DockPanel>
+  <views:WebAutomationView DataContext="{Binding Automation}" Margin="0,4,0,0" />
 
   <!-- Hata bildirimleri: işlem yarıda kalsa da uygulama çalışır; ayrıntı günlük dosyasında. -->
   <ItemsControl ItemsSource="{Binding Notices}" HorizontalAlignment="Right" VerticalAlignment="Bottom"

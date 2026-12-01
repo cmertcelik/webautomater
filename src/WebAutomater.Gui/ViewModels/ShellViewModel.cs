@@ -6,13 +6,12 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace WebAutomater.Gui.ViewModels;
 
-/// <summary>Ana pencere: sekmeleri ve her sekmenin kendi görünüm modelini tutar.</summary>
+/// <summary>Ana pencere: web otomasyon görünüm modeli ve hata bildirimleri.</summary>
 public sealed partial class ShellViewModel : ObservableObject
 {
     public ShellViewModel()
     {
-        Automation.PropertyChanged += OnTabPropertyChanged;
-        Documents.PropertyChanged += OnTabPropertyChanged;
+        Automation.PropertyChanged += OnAutomationPropertyChanged;
         AppErrors.Raised += ShowNotice;
     }
 
@@ -50,19 +49,9 @@ public sealed partial class ShellViewModel : ObservableObject
 
     public MainWindowViewModel Automation { get; } = new();
 
-    public DocumentsViewModel Documents { get; } = new();
+    public string WindowTitle => Automation.WindowTitle;
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsAutomationTab), nameof(IsDocumentsTab), nameof(WindowTitle))]
-    private int _selectedTabIndex;
-
-    public bool IsAutomationTab => SelectedTabIndex == 0;
-
-    public bool IsDocumentsTab => SelectedTabIndex == 1;
-
-    public string WindowTitle => IsDocumentsTab ? Documents.WindowTitle : Automation.WindowTitle;
-
-    private void OnTabPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    private void OnAutomationPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(WindowTitle))
             OnPropertyChanged(nameof(WindowTitle));
@@ -71,6 +60,5 @@ public sealed partial class ShellViewModel : ObservableObject
     public void Shutdown()
     {
         Automation.Shutdown();
-        Documents.Shutdown();
     }
 }

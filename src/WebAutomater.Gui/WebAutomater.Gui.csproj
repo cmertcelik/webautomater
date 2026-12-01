@@ -2,7 +2,6 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>WebAutomater</AssemblyName>
     <RootNamespace>WebAutomater.Gui</RootNamespace>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
@@ -15,7 +14,6 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.22" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.22" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>
 
   <ItemGroup>
